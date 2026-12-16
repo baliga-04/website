@@ -63,8 +63,16 @@ function reveal() {
     else row.scrollLeft += pos.left - box.left - row.clientWidth * 0.33
   }
 }
+let preferPoint = false
 function refreshRows() {
-  rows = times.map((t) => sample(model, t) || fromGrid(selected, t))
+  rows = times.map((t) => {
+    const cell = fromGrid(selected, t), api = sample(model, t)
+    if (!cell || (preferPoint && api)) return api
+    // Ikon deskriptif tetap dari API. Semua angka dalam satu baris dari grid.
+    cell[5] = api?.[5] ?? null
+    cell.isGrid = true
+    return cell
+  })
   table()
   show(step)
 }
@@ -73,21 +81,21 @@ function show(s) {
   const t = times[step],
     v = rows[step],
     c = v?.[5],
-    pointOK = !!sample(model, t)
+    pointOK = v && !v.isGrid
   $('summary').innerHTML =
     '<div><h2>' +
     esc(selected.name) +
     '</h2><p>' +
     esc(selected.path) +
     '</p></div><div class="temp">' +
-    glyph(c, shift(t).getUTCHours()) +
+    (c == null ? '' : glyph(c, shift(t).getUTCHours())) +
     (v ? Math.round(v[0]) + '°C' : '–') +
     '</div><strong>' +
-    (pointOK ? weather(c) : v ? 'Nilai grid' : 'Menunggu data') +
+    (c != null ? weather(c) : v ? 'Nilai grid' : 'Menunggu data') +
     '</strong><small>' +
     MODELS[model] +
     ' · ' +
-    (pointOK ? 'Open-Meteo' : 'Grid terdekat') +
+    (pointOK ? 'API titik' : v ? 'Grid peta' : '–') +
     '</small>'
   const now = Date.now()
   const state =
@@ -145,7 +153,16 @@ function info() {
   $('dialog-body').innerHTML =
     '<h2>Peta Cuaca Indonesia</h2><p>' +
     text +
-    '</p><p>Rentang tujuh hari terakhir, hari ini dan tujuh hari berikutnya memakai zona lokasi terpilih. Riwayat berasal dari arsip keluaran model. Estimasi kini memakai jam model terdekat, bukan observasi langsung.</p><p>Setiap kolom menunjukkan waktu akhir interval. GFS dan IFS memakai langkah 3 jam, AIFS 6 jam. Hujan adalah jumlah selama interval sebelum jam yang dipilih. Suhu dan RH di 2 m, angin di 10 m. Garis bergerak mengikuti arah angin. Tutupan awan AIFS ditaksir dari tiga lapisan.</p><p>Warna dan angka kota diambil dari grid keluaran 0,25°. Tabel dan pin mengutamakan API titik yang dapat memperhitungkan elevasi berbeda. Jika API gagal, angka grid digunakan tanpa ikon cuaca. Memperbesar peta tidak menambah resolusi data.</p><p>NOAA GFS dan ECMWF IFS / AIFS melalui <a href="https://open-meteo.com/" rel="noopener" target="_blank">Open-Meteo</a> (CC BY 4.0, diolah), <a href="https://data.bmkg.go.id/prakiraan-cuaca/" target="_blank" rel="noopener">BMKG</a> untuk desa, Copernicus ERA5 untuk arsip. Relief <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen via AWS</a>. <a href="data/LISENSI-WILAYAH.txt">Lisensi wilayah</a>.</p><button class="action" id="reload">Muat ulang data</button>'
+    '</p><p>Rentang tujuh hari terakhir, hari ini dan tujuh hari berikutnya memakai zona lokasi terpilih. Riwayat berasal dari arsip keluaran model. Estimasi kini memakai jam model terdekat, bukan observasi langsung.</p><p>Setiap kolom menunjukkan waktu akhir interval. GFS dan IFS memakai langkah 3 jam, AIFS 6 jam. Hujan adalah jumlah selama interval sebelum jam yang dipilih. Suhu dan RH di 2 m, angin di 10 m. Garis bergerak mengikuti arah angin. Tutupan awan AIFS ditaksir dari tiga lapisan.</p><p>Warna dan angka kota diambil dari grid keluaran 0,25°. Kursor, pin dan angka kota memakai interpolasi bilinear. Tabel dan grafik mengikuti grid secara bawaan. Pilih API titik untuk nilai lokal yang dapat berbeda akibat elevasi. Jika sumber pilihan tidak tersedia, sumber lain digunakan. Lihat sumber pada ringkasan. Ikon dan deskripsi cuaca serta tab perbandingan berasal dari API titik. Peta menampilkan besar hambatan |CIN|. Sel kosong pada CAPE atau radiasi dapat menandakan nilai negatif yang ditolak. Radiasi adalah fluks rata-rata dari sumber, bukan akumulasi energi. Memperbesar peta tidak menambah resolusi data.</p><p>NOAA GFS dan ECMWF IFS / AIFS melalui <a href="https://open-meteo.com/" rel="noopener" target="_blank">Open-Meteo</a> (CC BY 4.0, diolah), <a href="https://data.bmkg.go.id/prakiraan-cuaca/" target="_blank" rel="noopener">BMKG</a> untuk desa, Copernicus ERA5 untuk arsip. Relief <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen via AWS</a>. <a href="data/LISENSI-WILAYAH.txt">Lisensi wilayah</a>.</p><button class="action" id="reload">Muat ulang data</button>'
+  const toggle = document.createElement('button')
+  toggle.className = 'action'
+  toggle.textContent = preferPoint ? 'Gunakan grid peta untuk tabel' : 'Gunakan API titik untuk tabel'
+  toggle.onclick = () => {
+    preferPoint = !preferPoint
+    $('modal').close()
+    refreshRows()
+  }
+  $('reload').before(toggle)
   $('reload').onclick = () => {
     samples.clear()
     $('modal').close()

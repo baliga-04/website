@@ -27,12 +27,13 @@ let cities = [],
   islands = [],
   lastMap = false
 const layerUnits = [' km/jam', ' mm', '°C', '%', '%', ' hPa', ' W/m²', ' J/kg', ' J/kg']
+const displayUnit = () => layer === 1 ? ' mm/' + interval() + ' jam' : layerUnits[layer]
 const cityUnits = ['', '', '°', '%', '%', '', '', '', '']
 const compass = ['U', 'TL', 'T', 'TG', 'S', 'BD', 'B', 'BL']
 const dirText = (deg) => compass[Math.round(((deg % 360) + 360) % 360 / 45) % 8]
 const valueText = (v) => {
   const val = v?.[layers[layer][2]]
-  return Number.isFinite(val) ? num(val) + layerUnits[layer] : '–'
+  return Number.isFinite(val) ? num(val) + displayUnit() : '–'
 }
 function hasLayer(i) {
   const name = layers[i][6]
@@ -41,41 +42,9 @@ function hasLayer(i) {
   return fieldIndex(name) >= 0
 }
 function interpAt(qLat, qLon) {
-  const o = offset(times[step])
-  if (o < 0) return null
-  const gx = (qLon - W) * 4,
-    gy = (qLat - S) * 4
-  if (gx < 0 || gy < 0 || gx > nx - 1 || gy > ny - 1) return null
-  const x0 = Math.min(nx - 2, Math.floor(gx)),
-    y0 = Math.min(ny - 2, Math.floor(gy)),
-    fx = gx - x0,
-    fy = gy - y0
-  const stride = grid.meta.count * N,
-    arr = grid.values,
-    n00 = o + y0 * nx + x0
-  const bilerp = (fIdx, scale) => {
-    const base = fIdx * stride + n00
-    const v00 = arr[base],
-      v10 = arr[base + 1],
-      v01 = arr[base + nx],
-      v11 = arr[base + nx + 1]
-    return ((v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy) / scale
-  }
-  const fieldName = layers[layer][6]
-  if (fieldName === 'wind') {
-    const uIdx = fieldIndex('wind_u_component_10m'),
-      vIdx = fieldIndex('wind_v_component_10m')
-    if (uIdx < 0 || vIdx < 0) return null
-    const u = bilerp(uIdx, 10),
-      v = bilerp(vIdx, 10)
-    return {
-      val: Math.hypot(u, v) * 3.6,
-      dir: (Math.atan2(-u, -v) / rad + 360) % 360,
-    }
-  }
-  const fIdx = fieldIndex(fieldName)
-  if (fIdx < 0) return null
-  return { val: bilerp(fIdx, FIELD_SCALE[fieldName] || 10) }
+  const row = fromGrid({ lat: qLat, lon: qLon }, times[step])
+  if (!row) return null
+  return { val: row[layers[layer][2]], dir: layer === 0 ? row[4] : null }
 }
 function showProbe(cx, cy) {
   if (!lastMap || !w || !h) return (probe.hidden = true)
@@ -87,7 +56,7 @@ function showProbe(cx, cy) {
   probe.innerHTML =
     '<strong>' +
     num(res.val) +
-    layerUnits[layer] +
+    displayUnit() +
     extra +
     '</strong><small>' +
     pLat.toFixed(2).replace('.', ',') +
@@ -101,8 +70,9 @@ function showProbe(cx, cy) {
   probe.style.top = clamp(top, 8, Math.max(8, h - probe.offsetHeight - 8)) + 'px'
 }
 function pickPoint(cx, cy) {
-  const pLat = clamp(toLat(cy), S, T),
-    pLon = clamp(toLon(cx), W, E)
+  const pLat = toLat(cy),
+    pLon = toLon(cx)
+  if (pLat < S || pLat > T || pLon < W || pLon > E) return
   let nearestCity = null,
     bestDist = Infinity
   for (const c of cities) {
@@ -119,8 +89,8 @@ function pickPoint(cx, cy) {
     {
       name: near ? 'Sekitar ' + nearestCity.name : 'Titik Peta',
       path: coordText,
-      lat: +pLat.toFixed(3),
-      lon: +pLon.toFixed(3),
+      lat: pLat,
+      lon: pLon,
       code: '',
       offset: near ? nearestCity.offset : zoneOffset,
     },
@@ -151,7 +121,7 @@ function field() {
   wind = null
   if (!lastMap) return
   $('scale').innerHTML =
-    (idx === 2 ? 'Kelembapan' : title) +
+    (idx === 2 ? 'Kelembapan' : fieldName === 'convective_inhibition' ? '|CIN|' : title) +
     ' <span>· ' +
     (layer === 1 ? 'mm / ' + interval() + ' jam' : unit) +
     '</span><div class="strip" style="background:linear-gradient(90deg,' +
@@ -167,9 +137,9 @@ function field() {
     vIdx = fieldIndex('wind_v_component_10m')
   wind = [arr.subarray(o + stride * uIdx, o + stride * uIdx + N), arr.subarray(o + stride * vIdx, o + stride * vIdx + N)]
   const fIdx = fieldName === 'wind' ? -1 : fieldIndex(fieldName)
-  const scale = FIELD_SCALE[fieldName] || 10
   for (let i = 0; i < N; i++) {
-    const v = fieldName === 'wind' ? Math.hypot(wind[0][i], wind[1][i]) * 0.36 : arr[o + fIdx * stride + i] / scale
+    const v = fieldName === 'wind' ? Math.hypot(wind[0][i], wind[1][i]) * 0.36 : gridValue(fieldName, arr[o + fIdx * stride + i])
+    if (!Number.isFinite(v)) continue
     let j = 0
     while (j < breaks.length - 2 && v > breaks[j + 1]) j++
     const f = clamp((v - breaks[j]) / (breaks[j + 1] - breaks[j]), 0, 1)
@@ -298,7 +268,7 @@ function paint() {
       'px"><span>' +
       esc(selected.name) +
       '</span><b>' +
-      valueText(rows[step]) +
+      valueText(fromGrid(selected, times[step])) +
       '</b></div>'
   }
   for (const [i, p] of cities.entries()) {

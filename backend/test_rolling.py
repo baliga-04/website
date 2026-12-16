@@ -114,3 +114,36 @@ class RollingTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'cakupan prakiraan'):
                 r.collect('ifs',T)
             get.assert_not_called()
+
+    def test_quality_mask(self):
+        for field in ('cape', 'shortwave_radiation'):
+            qc = {}
+            a = np.array([[[-6.,-1.,0.,11.]]])
+            spec = r.FIELD_SPECS[field]
+            out = r.encode_field(field,a,spec,qc)
+            self.assertEqual(out.tolist(), [[[-32768,0,0,11*spec['scale']]]])
+            self.assertEqual(qc[field]['masked'], 1)
+            self.assertEqual(qc[field]['roundedToZero'], 1)
+            with self.assertRaises(ValueError):
+                r.encode_field(field,a[:,:,:1],spec,{})
+
+    def test_cin_sign_preserved(self):
+        field = 'convective_inhibition'
+        a = np.array([[[-50.,0.,120.]]])
+        qc = {}
+        out = r.encode_field(field,a,r.FIELD_SPECS[field],qc)
+        np.testing.assert_array_equal(out,a)
+        self.assertEqual(qc[field],dict(negative=1,positive=1))
+
+    def test_cloud_layers(self):
+        meta = dict(last_run_initialisation_time=T,temporal_resolution_seconds=21600,
+                    data_end_time=T+10*r.DAY)
+        levels = dict(cloud_cover_low=50,cloud_cover_mid=40,cloud_cover_high=30)
+        def read(k,m,n,times):
+            return np.full((len(times),1,1),levels.get(n,1.),dtype='f4')
+        with patch.object(r,'metadata',return_value=meta), patch.object(r,'variable',side_effect=read):
+            arrays = r.collect('aifs',T)[2]
+            np.testing.assert_allclose(arrays[r.model_fields('aifs').index('cloud_cover')],79)
+            levels['cloud_cover_high'] = 130
+            with self.assertRaisesRegex(ValueError,'Lapisan awan'):
+                r.collect('aifs',T)

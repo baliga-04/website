@@ -1420,6 +1420,17 @@ canvas {
   overflow-y: auto;
   scrollbar-width: none;
 }
+/* Sisakan ruang untuk legenda agar CAPE dan CIN dapat dipilih. */
+@media (min-width: 651px) and (min-height: 651px) {
+  #layers {
+    max-height: calc(100% - 128px);
+    scrollbar-width: thin;
+  }
+  #map #layers::-webkit-scrollbar {
+    display: block;
+    width: 5px;
+  }
+}
 #layers::-webkit-scrollbar {
   display: none;
 }

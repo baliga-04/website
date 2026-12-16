@@ -284,15 +284,28 @@ function offset(t) {
 function fieldIndex(name) {
   return grid?.meta.fields ? grid.meta.fields.indexOf(name) : -1
 }
+// Nilai mentah CIN bertanda disimpan di paket. Peta menunjukkan besar hambatan.
+function gridValue(name, raw) {
+  if (raw === -32768) return NaN
+  if (name === 'convective_inhibition') return Math.abs(raw)
+  return raw / (FIELD_SCALE[name] || 10)
+}
 function fromGrid(p, t) {
   const o = offset(t)
   if (o < 0) return null
-  const i =
-    o + clamp(Math.round((p.lat - S) * 4), 0, ny - 1) * nx + clamp(Math.round((p.lon - W) * 4), 0, nx - 1)
-  const stride = N * grid.meta.count
+  const gx = (p.lon - W) * 4, gy = (p.lat - S) * 4
+  if (!Number.isFinite(gx) || !Number.isFinite(gy) ||
+      gx < 0 || gy < 0 || gx > nx - 1 || gy > ny - 1) return null
+  const x = Math.min(nx - 2, Math.floor(gx)), y = Math.min(ny - 2, Math.floor(gy))
+  const fx = gx - x, fy = gy - y
+  const mix = (a, b, f) => f === 0 ? a : f === 1 ? b : a * (1 - f) + b * f
   const at = (name) => {
     const k = fieldIndex(name)
-    return k < 0 ? null : grid.values[i + k * stride] / (FIELD_SCALE[name] || 10)
+    if (k < 0) return null
+    const base = o + y * nx + x + k * N * grid.meta.count
+    const get = (i) => gridValue(name, grid.values[base + i])
+    const value = mix(mix(get(0), get(1), fx), mix(get(nx), get(nx + 1), fx), fy)
+    return Number.isFinite(value) ? value : null
   }
   const u = at('wind_u_component_10m'),
     v = at('wind_v_component_10m')
@@ -301,7 +314,7 @@ function fromGrid(p, t) {
     at('precipitation'),
     at('relative_humidity_2m'),
     u == null || v == null ? null : Math.hypot(u, v) * 3.6,
-    u == null || v == null ? null : (Math.atan2(-u, -v) / rad + 360) % 360,
+    u == null || v == null || (!u && !v) ? null : (Math.atan2(-u, -v) / rad + 360) % 360,
     null,
     at('cloud_cover'),
     at('pressure_msl'),
@@ -357,8 +370,12 @@ function sample(m, t, span = interval(m)) {
   if (![0, 1, 2, 3, 4, 6].every((idx) => fields[idx] && Number.isFinite(fields[idx][i]))) return null
   const result = fields.map((a) => (a && Number.isFinite(a[i]) ? a[i] : null))
   const rain = fields[1].slice(i - span + 1, i + 1)
-  if (!rain.every(Number.isFinite)) return null
+  if (rain.length !== span || !rain.every((v, j) =>
+    Number.isFinite(v) && v >= 0 && point.idx.get(t - (span - 1 - j) * H) === i - span + 1 + j
+  )) return null
   result[1] = rain.reduce((a, b) => a + b, 0)
+  for (const j of [8, 9]) if (result[j] < 0) result[j] = null
+  if (result[10] != null) result[10] = Math.abs(result[10])
   return result
 }
 async function loadPoint(background = false) {

@@ -97,6 +97,10 @@ def collect(key, now):
         if f == 'cloud_cover' and key == 'aifs':
             # Perkiraan tutupan total dengan asumsi tumpang tindih acak antar lapisan.
             a,b,c = raw[idx:idx+3]
+            for level in (a,b,c):
+                if not np.isfinite(level).all() or level.min() < -1 or level.max() > 105:
+                    raise ValueError('Lapisan awan AIFS di luar batas')
+            a,b,c = (level.clip(0,100) for level in (a,b,c))
             arrays.append(100*(1-(1-a/100)*(1-b/100)*(1-c/100)))
             idx += 3
         else:
@@ -107,6 +111,28 @@ def collect(key, now):
     return cycle, times, arrays, end
 
 
+def encode_field(field, a, spec, qc):
+    # Batas lama -5 dipakai sebagai toleransi operasional, bukan batas fisik.
+    # Nilai lebih negatif ditandai kosong. Rentang keras tetap diperiksa pack.
+    missing = None
+    if field in ('cape', 'shortwave_radiation'):
+        missing = a < -5
+        qc[field] = dict(minimum=float(a.min()), masked=int(missing.sum()),
+                         roundedToZero=int(((a < 0) & ~missing).sum()))
+        if qc[field]['masked'] or qc[field]['roundedToZero']:
+            print(f"::warning::{field} {qc[field]}", flush=True)
+        if missing.all(axis=(1, 2)).any():
+            raise ValueError(f'{field} tidak tersedia untuk satu langkah penuh')
+    if field == 'convective_inhibition':
+        qc[field] = dict(negative=int((a < 0).sum()), positive=int((a > 0).sum()))
+    if 'clip_min' in spec or 'clip_max' in spec:
+        a = a.clip(spec.get('clip_min'), spec.get('clip_max'))
+    result = np.rint(a * spec['scale']).astype('<i2')
+    if missing is not None:
+        result[missing] = -32768
+    return result
+
+
 def pack(key, now, folder, read=collect):
     cycle,times,arrays,end = read(key,now)
     step = STEPS[key]
@@ -115,6 +141,7 @@ def pack(key, now, folder, read=collect):
         raise ValueError('Rentang waktu atau parameter tidak lengkap')
     # Urutan tiap berkas: [variabel,waktu,LS->LU,BT].
     zipped = folder/(key+'.tmp')
+    qc = {}
     with gzip.open(zipped,'wb',compresslevel=3) as f:
         for field,a in zip(fields,arrays):
             spec = FIELD_SPECS[field]
@@ -124,14 +151,12 @@ def pack(key, now, folder, read=collect):
             if invalid.any():
                 bad = datetime.fromtimestamp(int(times[invalid.argmax()]), timezone.utc)
                 raise ValueError(f'{key} {field} hilang/di luar batas pada {bad}, publikasi dibatalkan')
-            if 'clip_min' in spec or 'clip_max' in spec:
-                a = a.clip(spec.get('clip_min'), spec.get('clip_max'))
-            f.write(np.rint(a*spec['scale']).astype('<i2').tobytes())
+            f.write(encode_field(field, a, spec, qc).tobytes())
     digest = hashlib.sha256(zipped.read_bytes()).hexdigest()
     name = f'{key}-{digest[:16]}.bin'
     zipped.rename(folder/name)
     print(name,flush=True)
-    return dict(file=name,sha256=digest,run=int(cycle),cycleEnd=int(end),first=int(times[0]),step=step,count=len(times),fields=fields)
+    return dict(quality=qc,missing=-32768,file=name,sha256=digest,run=int(cycle),cycleEnd=int(end),first=int(times[0]),step=step,count=len(times),fields=fields)
 
 
 def build(output, now, read=collect):
