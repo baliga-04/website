@@ -54,10 +54,8 @@ GFS = {
     "filter_url": "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl",
 }
 
-# Langkah prakiraan yang diambil, dalam jam. 0 sampai 24 tiap 3 jam, sembilan
-# bingkai. Dilebarkan dengan mengubah angka ketiga, misalnya range(0, 73, 3)
-# untuk tiga hari penuh.
-FORECAST_STEPS = list(range(0, 25, 3))
+# 29 langkah. Cadangan 12 jam untuk jeda produksi dan jadwal berikutnya.
+FORECAST_STEPS = list(range(0, 85, 3))
 
 # ---------------------------------------------------------------------------
 # Daftar parameter yang dimasak pipeline ini.
@@ -95,11 +93,11 @@ LAYERS = {
     },
     "rain_accum_surface": {
         "kind": "scalar",                 # akumulasi 24 jam, satu bingkai per tanggal
-        "var": "PRATE",
+        "var": "APCP",
         "grib_level": "surface",
         "level_label": "surface",
         "units": "mm/hari",
-        "filter_keys": {"stepType": "instant"},
+        "filter_keys": {"stepType": "accum"},
     },
     "temp_surface": {
         "kind": "scalar",

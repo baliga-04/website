@@ -7,7 +7,7 @@ Jalankan dari akar repo:
 
 Lalu buka http://127.0.0.1:8090
 """
-import http.server, os, socketserver, sys
+import http.server, os, sys
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8090
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend")
@@ -26,7 +26,11 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"Buka http://127.0.0.1:{PORT}")
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("127.0.0.1", PORT), H) as s:
-        s.serve_forever()
+    # Browser bisa membuka koneksi cadangan sebelum mengirim permintaan.
+    # Layani koneksi lain tanpa menunggu koneksi yang masih kosong.
+    with http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H) as s:
+        print(f"Buka http://127.0.0.1:{PORT}", flush=True)
+        try:
+            s.serve_forever()
+        except KeyboardInterrupt:
+            pass

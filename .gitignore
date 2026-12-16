@@ -12,3 +12,7 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+
+# Publikasi 15 tanggal, dibangun ulang oleh GitHub Actions.
+/_site/
+/frontend/rolling-data/

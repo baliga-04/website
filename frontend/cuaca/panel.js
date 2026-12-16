@@ -1,0 +1,397 @@
+function table() {
+  const perDay = 24 / interval()
+  $('table').style.setProperty('--periods', perDay)
+  $('table').setAttribute('aria-label', 'Cuaca setiap ' + interval() + ' jam, geser untuk jam berikutnya')
+  let out = ''
+  for (let i = 0; i < times.length; i++) {
+    const at = times[i],
+      v = rows[i]
+    if (!(i % perDay))
+      out += '<div class="day"><div class="date"><span>' + day(at) + '</span></div><div class="slots">'
+    const [t, r, q, s, d, c] = v || []
+    const state = !v ? 'Data belum tersedia' : c == null ? 'Grid model' : weather(c)
+    out +=
+      '<button class="slot" data-t="' +
+      i +
+      '" aria-label="' +
+      stamp(at) +
+      ', ' +
+      state +
+      ', suhu ' +
+      num(t) +
+      ', hujan ' +
+      num(r) +
+      ' mm"><div class="clock">' +
+      clock(at) +
+      '</div><div class="symbol" title="' +
+      state +
+      '">' +
+      glyph(c, shift(at).getUTCHours()) +
+      '</div><div class="degree">' +
+      (v ? Math.round(t) + '°' : '–') +
+      '</div><div class="rain" style="--bar:' +
+      Math.min(100, (r || 0) * 10) +
+      '%">' +
+      num(r) +
+      '</div><div>' +
+      num(s) +
+      '</div><div>' +
+      num(q) +
+      '</div></button>'
+    if (i % perDay === perDay - 1) out += '</div></div>'
+  }
+  $('table').innerHTML = out
+  $('keys').innerHTML =
+    '<div>Jam<span>' +
+    zone() +
+    '</span></div><div class="symbol">Cuaca</div><div>Suhu<span>°C</span></div><div>Hujan<span>mm/' +
+    interval() +
+    ' j</span></div><div>Angin<span>km/jam</span></div><div title="Kelembapan relatif">RH<span>%</span></div>'
+  $('ticks').innerHTML =
+    '<span>' + day(times[0]) + '</span><span>Hari ini</span><span>' + day(times.at(-1)) + '</span>'
+  $('time').max = times.length - 1
+}
+function reveal() {
+  const row = $('table'),
+    a = row.querySelector('[aria-pressed=true]')
+  if (!a || !row.clientWidth) return
+  const box = row.getBoundingClientRect(),
+    pos = a.getBoundingClientRect()
+  if (pos.left < box.left || pos.right > box.right) {
+    const group = a.closest('.day').getBoundingClientRect()
+    if (group.width <= row.clientWidth) row.scrollLeft += group.left - box.left
+    else row.scrollLeft += pos.left - box.left - row.clientWidth * 0.33
+  }
+}
+function refreshRows() {
+  rows = times.map((t) => sample(model, t) || fromGrid(selected, t))
+  table()
+  show(step)
+}
+function show(s) {
+  step = s
+  const t = times[step],
+    v = rows[step],
+    c = v?.[5],
+    pointOK = !!sample(model, t)
+  $('summary').innerHTML =
+    '<div><h2>' +
+    esc(selected.name) +
+    '</h2><p>' +
+    esc(selected.path) +
+    '</p></div><div class="temp">' +
+    glyph(c, shift(t).getUTCHours()) +
+    (v ? Math.round(v[0]) + '°C' : '–') +
+    '</div><strong>' +
+    (pointOK ? weather(c) : v ? 'Nilai grid' : 'Menunggu data') +
+    '</strong><small>' +
+    MODELS[model] +
+    ' · ' +
+    (pointOK ? 'Open-Meteo' : 'Grid terdekat') +
+    '</small>'
+  const now = Date.now()
+  const state =
+    Math.abs(t - now) <= (interval() * H) / 2 ? 'Estimasi kini' : t < now ? 'Riwayat model' : 'Prakiraan'
+  $('when').textContent = stamp(t)
+  $('when').title = state
+  $('time').value = step
+  $('time').setAttribute('aria-valuetext', stamp(t))
+  const pc = (100 * step) / (times.length - 1)
+  $('time').style.background = 'linear-gradient(90deg,#ffbf45 ' + pc + '%,#6e859a 0)'
+  document.querySelectorAll('.slot').forEach((el, i) => el.setAttribute('aria-pressed', step === i))
+  reveal()
+  field()
+  paint()
+  const meta = grid?.meta
+  const stale = meta && now - meta.run * 1000 > 24 * H
+  $('status').textContent =
+    state +
+    ' · ' +
+    (lastMap
+      ? (stale ? 'Siklus lama · ' : '') + MODELS[model] + ' · ' + interval() + ' jam'
+      : 'Peta dasar saja')
+  $('credits').textContent = (lastMap ? MODELS[model] + ' via Open-Meteo · ' : '') + '© Mapzen'
+  $('status').title = meta ? 'Siklus terbaru ' + stamp(meta.run * 1000) : 'Grid belum tersedia'
+}
+function play(run) {
+  clearInterval(playing)
+  if (run) following = false
+  playing = run ? setInterval(() => show((step + 1) % times.length), 1550) : null
+  $('play').innerHTML =
+    '<svg width="19" height="19" viewBox="0 0 20 20"><path fill="currentColor" d="' +
+    (run ? 'M4 3h4v14H4zM12 3h4v14h-4z' : 'M5 2l13 8-13 8Z') +
+    '"/></svg>'
+  $('play').setAttribute('aria-label', run ? 'Jeda' : 'Putar waktu')
+}
+function go(i, follow = false) {
+  following = follow
+  play(false)
+  show(i)
+}
+function info() {
+  const meta = grid?.meta
+  const text = meta
+    ? 'Siklus terbaru ' +
+      stamp(meta.run * 1000) +
+      '. Paket peta dibuat ' +
+      stamp(indexData.built * 1000) +
+      '.'
+    : 'Grid belum tersedia. Saat uji lokal, grid akan terbaca setelah versi ini terbit di GitHub Pages. Jika sudah terbit, periksa koneksi dan coba lagi.'
+  $('dialog-body').innerHTML =
+    '<h2>Peta Cuaca Indonesia</h2><p>' +
+    text +
+    '</p><p>Rentang tujuh hari terakhir, hari ini dan tujuh hari berikutnya memakai zona lokasi terpilih. Riwayat berasal dari arsip keluaran model. Estimasi kini memakai jam model terdekat, bukan observasi langsung.</p><p>Setiap kolom menunjukkan waktu akhir interval. GFS dan IFS memakai langkah 3 jam, AIFS 6 jam. Hujan adalah jumlah selama interval sebelum jam yang dipilih. Suhu dan RH di 2 m, angin di 10 m. Garis bergerak mengikuti arah angin. Tutupan awan AIFS ditaksir dari tiga lapisan.</p><p>Warna dan angka kota diambil dari grid keluaran 0,25°. Tabel dan pin mengutamakan API titik yang dapat memperhitungkan elevasi berbeda. Jika API gagal, angka grid digunakan tanpa ikon cuaca. Memperbesar peta tidak menambah resolusi data.</p><p>NOAA GFS dan ECMWF IFS / AIFS melalui <a href="https://open-meteo.com/" rel="noopener" target="_blank">Open-Meteo</a> (CC BY 4.0, diolah), <a href="https://data.bmkg.go.id/prakiraan-cuaca/" target="_blank" rel="noopener">BMKG</a> untuk desa, Copernicus ERA5 untuk arsip. Relief <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen via AWS</a>. <a href="data/LISENSI-WILAYAH.txt">Lisensi wilayah</a>.</p><button class="action" id="reload">Muat ulang data</button>'
+  $('reload').onclick = () => {
+    samples.clear()
+    $('modal').close()
+    update()
+  }
+}
+let detailRev = 0
+const cell = (a) => '<tr>' + a.map((x) => '<td>' + esc(x) + '</td>').join('') + '</tr>'
+function makeTable(headers, records) {
+  return (
+    '<div class="wrap"><table><thead><tr>' +
+    headers.map((a) => '<th>' + esc(a) + '</th>').join('') +
+    '</tr></thead><tbody>' +
+    records.map(cell).join('') +
+    '</tbody></table></div>'
+  )
+}
+function chart() {
+  const first = clamp(step - 4, 0, times.length - 12)
+  let html =
+    '<p>Pilih satu jam untuk berpindah ke peta. Grafik mencakup 12 langkah di sekitar waktu pilihan.</p><div class="graphs">'
+  for (const [label, j, color] of [
+    ['Suhu (°C)', 0, '#e69629'],
+    ['Hujan (mm/' + interval() + ' jam)', 1, '#0879c9'],
+    ['Angin (km/jam)', 3, '#0c9d9c'],
+  ]) {
+    const vals = rows.slice(first, first + 12).map((v) => v?.[j])
+    const valid = vals.filter(Number.isFinite)
+    if (!valid.length) return '<p>Belum ada data untuk grafik ini.</p>'
+    const low = j === 0 ? Math.floor(Math.min(...valid)) - 1 : 0,
+      high = Math.max(low + 1, ...valid)
+    html +=
+      '<b>' +
+      label +
+      '</b><div class="bars">' +
+      vals
+        .map((v, i) => {
+          const t = times[first + i]
+          const height = Number.isFinite(v) ? Math.max(0, Math.round(((v - low) / (high - low)) * 53)) : 0
+          return (
+            '<button title="' +
+            stamp(t) +
+            '" data-jump="' +
+            (first + i) +
+            '" class="' +
+            (first + i === step ? 'picked' : '') +
+            '">' +
+            num(v) +
+            '<i style="height:' +
+            height +
+            'px;background:' +
+            color +
+            '"></i><small>' +
+            shift(t).getUTCDate() +
+            '/' +
+            (shift(t).getUTCMonth() + 1) +
+            '<br>' +
+            clock(t) +
+            '</small></button>'
+          )
+        })
+        .join('') +
+      '</div>'
+  }
+  return html + '</div>'
+}
+async function details(tab = 'compare') {
+  const id = ++detailRev,
+    p = selected,
+    t = times[step]
+  const tabs = { compare: 'Bandingkan', graph: 'Meteogram', bmkg: 'BMKG', era: 'ERA5' }
+  $('dialog-body').innerHTML =
+    '<h2>' +
+    esc(p.name) +
+    '</h2><div id="tabs">' +
+    Object.entries(tabs)
+      .map(
+        ([k, v]) => '<button data-tab="' + k + '" aria-pressed="' + (k === tab) + '">' + v + '</button>',
+      )
+      .join('') +
+    '</div><div id="result">Memuat…</div>'
+  $('tabs').onclick = (e) => {
+    if (e.target.dataset.tab) details(e.target.dataset.tab)
+  }
+  const result = $('result')
+  try {
+    if (tab === 'compare') {
+      const at = Math.floor(t / (6 * H)) * 6 * H
+      result.innerHTML =
+        '<p>' +
+        stamp(at) +
+        ' · Waktu bersama terakhir. Hujan diakumulasikan selama enam jam untuk ketiga model.</p>' +
+        makeTable(
+          ['Model', '°C', 'mm/6 jam', 'RH %', 'km/jam'],
+          Object.keys(MODELS).map((key) => {
+            const v = sample(key, at, 6)
+            return [MODELS[key], ...[0, 1, 2, 3].map((i) => num(v?.[i]))]
+          }),
+        ) +
+        '<p>Prakiraan titik via Open-Meteo. Tanda – berarti data tidak tersedia. Selisih antarmodel tidak menunjukkan model mana yang lebih akurat.</p>'
+    } else if (tab === 'graph') {
+      result.innerHTML = chart()
+      result.onclick = (e) => {
+        const b = e.target.closest('[data-jump]')
+        if (b) {
+          go(+b.dataset.jump)
+          $('modal').close()
+        }
+      }
+    } else if (tab === 'bmkg') {
+      if (!p.code || p.code.split('.').length !== 4) {
+        result.textContent = 'Cari dan pilih desa atau kelurahan untuk melihat prakiraan BMKG.'
+        return
+      }
+      const entry = p.bmkg && Date.now() - p.loaded < 900000 ? p.bmkg : await village(p.code)
+      if (id !== detailRev) return
+      p.loaded = Date.now()
+      p.bmkg = entry
+      const records = entry.cuaca
+        .flat()
+        .filter((v) => v.local_datetime)
+        .sort((a, b) => a.local_datetime.localeCompare(b.local_datetime))
+      if (!records.length) throw Error('Prakiraan belum ada')
+      result.innerHTML =
+        '<p><a href="https://www.bmkg.go.id/" target="_blank" rel="noopener">BMKG</a> · Prakiraan desa sesuai periode yang diterbitkan.</p>' +
+        makeTable(
+          [zone(), 'Cuaca', '°C', 'RH %', 'km/jam'],
+          records.map((v) => [
+            v.local_datetime.slice(8, 10) +
+              '/' +
+              v.local_datetime.slice(5, 7) +
+              ' ' +
+              v.local_datetime.slice(11, 16),
+            v.weather_desc,
+            num(v.t),
+            num(v.hu),
+            num(v.ws),
+          ]),
+        )
+    } else {
+      const start = mid(Date.now()) - 7 * D
+      const opts = new URLSearchParams({
+        latitude: p.lat,
+        longitude: p.lon,
+        timezone: 'GMT',
+        models: 'era5',
+        start_date: new Date(start).toISOString().slice(0, 10),
+        end_date: new Date(Date.now() - D).toISOString().slice(0, 10),
+        hourly: 'temperature_2m,precipitation,relative_humidity_2m,wind_speed_10m',
+      })
+      const { hourly: h } = await getJSON('https://archive-api.open-meteo.com/v1/archive?' + opts)
+      if (id !== detailRev) return
+      const records = []
+      h.time.forEach((s, i) => {
+        const ms = Date.parse(s + 'Z')
+        if (ms >= start && ms < start + 7 * D && Number.isFinite(h.temperature_2m[i]))
+          records.push([
+            stamp(ms),
+            ...[
+              h.temperature_2m[i],
+              h.precipitation[i],
+              h.relative_humidity_2m[i],
+              h.wind_speed_10m[i],
+            ].map(num),
+          ])
+      })
+      result.innerHTML =
+        '<p>Reanalisis ERA5 via Open-Meteo. Hanya jam yang sudah tersedia dalam tujuh hari terakhir yang ditampilkan. Rilis biasanya tertunda beberapa hari.</p>' +
+        (records.length
+          ? makeTable([zone(), '°C', 'mm/jam', 'RH %', 'km/jam'], records)
+          : 'Belum ada data ERA5 dalam rentang ini.')
+    }
+  } catch {
+    if (id === detailRev)
+      result.textContent = 'Sumber ini belum dapat diakses. Coba lagi dengan memilih tab yang sama.'
+  }
+}
+function openDialog(fn) {
+  play(false)
+  fn()
+  $('modal').showModal()
+}
+function update() {
+  const at = following ? Date.now() : times[step]
+  period()
+  step = nearest(at)
+  refreshRows()
+  loadPoint(true)
+  loadMap(true)
+}
+function init() {
+  period()
+  step = nearest(Date.now())
+  mapEvents()
+  table()
+  resize()
+  play(false)
+  refreshRows()
+  $('notice').hidden = true
+  outlines().catch(() => toast('Batas wilayah belum termuat.'))
+  setupSearch().catch(() => toast('Daftar wilayah belum termuat.'))
+  loadPoint()
+  loadMap(true)
+  $('table').onclick = (e) => {
+    const c = e.target.closest('.slot')
+    if (c) go(+c.dataset.t)
+  }
+  $('time').oninput = (e) => go(+e.target.value)
+  $('now').onclick = () => go(nearest(Date.now()), true)
+  $('model').onchange = (e) => {
+    play(false)
+    const at = following ? Date.now() : times[step]
+    model = e.target.value
+    grid = null
+    wind = null
+    period()
+    step = nearest(at)
+    refreshRows()
+    loadMap()
+  }
+  $('play').onclick = () => play(!playing)
+  $('collapse').onclick = () => {
+    const b = $('dock').classList.toggle('mini'),
+      title = b ? 'Tampilkan prakiraan' : 'Ciutkan prakiraan'
+    $('collapse').setAttribute('aria-expanded', !b)
+    $('collapse').setAttribute('aria-label', title)
+    $('collapse').title = title
+    if (!b) requestAnimationFrame(reveal)
+  }
+  $('extra').onclick = () => openDialog(details)
+  $('help').onclick = $('status').onclick = () => openDialog(info)
+  $('close').onclick = () => $('modal').close()
+  $('modal').onclose = () => detailRev++
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) play(false)
+    else update()
+  })
+  let currentDay = mid(Date.now()),
+    lastUpdate = Date.now()
+  setInterval(() => {
+    if (document.hidden) return
+    if (mid(Date.now()) !== currentDay || Date.now() - lastUpdate >= 900000) {
+      currentDay = mid(Date.now())
+      lastUpdate = Date.now()
+      update()
+    } else if (following && nearest(Date.now()) !== step) show(nearest(Date.now()))
+  }, 30000)
+  new ResizeObserver(() => {
+    resize()
+    reveal()
+  }).observe(map)
+  if (innerHeight < 510) $('collapse').click()
+}
+init()

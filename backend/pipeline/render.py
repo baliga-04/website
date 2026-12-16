@@ -258,6 +258,17 @@ def ke_warna(nilai: np.ndarray, palet: list) -> np.ndarray:
     return keluar.round().astype("uint8")
 
 
+def raster_peta(rgba, kisi):
+    """Resampling lintang reguler ke baris Mercator untuk overlay Leaflet."""
+    ny=len(rgba)
+    top,bot=kisi["north"],kisi["south"]
+    dy=(top-bot)/(ny-1)
+    lo,hi=np.arcsinh(np.tan(np.deg2rad([bot-dy/2,top+dy/2])))
+    rows=hi-(np.arange(ny)+0.5)*(hi-lo)/ny
+    lat=np.rad2deg(np.arctan(np.sinh(rows)))
+    return rgba[np.clip(np.rint((top-lat)/dy).astype(int),0,ny-1)]
+
+
 def simpan_gambar(rgba: np.ndarray, tujuan: Path, perbesar: int = 4) -> None:
     """Tulis satu gambar WebP.
 
@@ -317,10 +328,10 @@ def tulis_velocity_json(u: np.ndarray, v: np.ndarray, kisi: dict,
     isi = [
         {"header": {**kepala, "parameterNumber": 2,
                     "parameterNumberName": "U-component_of_wind"},
-         "data": np.nan_to_num(u).astype("float32").ravel().round(2).tolist()},
+         "data": np.nan_to_num(u).astype("float64").ravel().round(2).tolist()},
         {"header": {**kepala, "parameterNumber": 3,
                     "parameterNumberName": "V-component_of_wind"},
-         "data": np.nan_to_num(v).astype("float32").ravel().round(2).tolist()},
+         "data": np.nan_to_num(v).astype("float64").ravel().round(2).tolist()},
     ]
     tujuan.write_text(json.dumps(isi, separators=(",", ":")))
 
@@ -359,7 +370,7 @@ def olah_angin(berkas_grib: Path, kunci: str, run: dt.datetime, fstep: int,
 
     kemas_vektor_png(u, v, lapisan["unscale"], png_data)
     knot = np.sqrt(u ** 2 + v ** 2) * MS_KE_KNOT
-    simpan_gambar(ke_warna(np.nan_to_num(knot), PALET_ANGIN), gambar)
+    simpan_gambar(raster_peta(ke_warna(np.nan_to_num(knot), PALET_ANGIN), kisi), gambar)
     tulis_velocity_json(u, v, kisi, run, fstep, velocity)
 
     keterangan = _keterangan_dasar(kunci, run, fstep, kisi)
@@ -401,7 +412,7 @@ def tulis_bingkai_skalar(nilai: np.ndarray, kisi: dict, kunci: str, run: dt.date
 
     nama = f"{kunci}_{run:%Y%m%d_%H}_{akhiran}"
     gambar = folder / f"{nama}_preview.webp"
-    simpan_gambar(ke_warna(nilai, palet), gambar)
+    simpan_gambar(raster_peta(ke_warna(nilai, palet), kisi), gambar)
 
     fstep = int((valid - run).total_seconds() // 3600)
     keterangan = _keterangan_dasar(kunci, run, fstep, kisi)

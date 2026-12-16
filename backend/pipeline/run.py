@@ -17,6 +17,7 @@ import numpy as np
 
 from .config import FORECAST_STEPS, LAYERS, OUTPUT_DIR, RAW_DIR
 from .render import baca_skalar, olah_angin, olah_skalar, tulis_bingkai_skalar
+from .riwayat import gabung
 from .unduh import run_terbaru, unduh_grib
 
 
@@ -62,45 +63,37 @@ def olah_lapisan_biasa(kunci: str, run: dt.datetime, langkah: list[int]) -> list
 
 
 def olah_hujan_harian(kunci: str, run: dt.datetime, langkah: list[int]) -> list[dict]:
-    """Akumulasi hujan 24 jam, satu bingkai per tanggal.
-
-    Laju hujan tiap langkah dikalikan 3 jam lalu dijumlahkan per tanggal.
-    Tanggal yang langkahnya belum genap delapan dilewati, sebab menyebutnya
-    akumulasi harian padahal baru setengah hari itu menyesatkan.
-    """
+    """Jumlahkan empat interval APCP 6 jam yang tepat menutup satu hari UTC."""
+    import eccodes as ec
     lapisan = LAYERS[kunci]
-    jumlah: dict[str, np.ndarray] = {}
-    cacah: dict[str, int] = {}
-    kisi = None
-    for fstep in langkah:
+    hasil, bagian = [], {}
+    for step in langkah:
+        if step == 0 or step % 6:
+            continue
         try:
-            grib = unduh_grib(run, fstep, lapisan["grib_level"], [lapisan["var"]])
-            nilai, kisi = baca_skalar(grib, lapisan.get("filter_keys"))
-            nilai = nilai * 3600.0                 # kg m-2 s-1 ke mm per jam
+            grib = unduh_grib(run, step, lapisan["grib_level"], ["APCP"])
+            with grib.open("rb") as f:
+                gid = ec.codes_grib_new_from_file(f)
+                if gid is None:
+                    raise ValueError("APCP kosong")
+                try:
+                    bounds = tuple(ec.codes_get_long(gid, k) for k in ("startStep", "endStep"))
+                    if bounds != (step-6, step) or ec.codes_get(gid, "stepType") != "accum":
+                        raise ValueError(f"Periode APCP tidak sesuai {bounds}")
+                finally:
+                    ec.codes_release(gid)
+            nilai, kisi = baca_skalar(grib, lapisan["filter_keys"])
             grib.unlink(missing_ok=True)
-        except Exception as e:
-            print(f"  ! lewati f{fstep:03d}: {e}")
+            start = run + dt.timedelta(hours=step-6)
+            bagian.setdefault(start.date(), {})[start.hour] = (nilai, kisi)
+        except Exception as exc:
+            print(f"APCP f{step:03d} dilewati, {exc}")
+    for day, data in sorted(bagian.items()):
+        if set(data) != {0, 6, 12, 18}:
             continue
-        tanggal = (run + dt.timedelta(hours=fstep)).strftime("%Y-%m-%d")
-        sumbangan = nilai * 3.0                    # mm selama selang 3 jam
-        if tanggal in jumlah:
-            jumlah[tanggal] += sumbangan
-            cacah[tanggal] += 1
-        else:
-            jumlah[tanggal] = sumbangan
-            cacah[tanggal] = 1
-
-    hasil: list[dict] = []
-    for tanggal in sorted(jumlah):
-        if cacah[tanggal] < 8:
-            print(f"  . {tanggal} belum genap 24 jam, dilewati")
-            continue
-        valid = dt.datetime.strptime(tanggal, "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
-        ket = tulis_bingkai_skalar(jumlah[tanggal], kisi, kunci, run, valid,
-                                   tanggal.replace("-", ""),
-                                   tambahan={"period_hours": 24})
-        hasil.append(ket)
-        print(f"  {tanggal}  maksimum {ket['value_max']} mm")
+        valid=dt.datetime.combine(day, dt.time(), tzinfo=dt.timezone.utc)
+        hasil.append(tulis_bingkai_skalar(sum(v[0] for v in data.values()),data[0][1],kunci,
+                     run,valid,day.strftime("%Y%m%d"),tambahan={"period_hours":24}))
     return hasil
 
 
@@ -164,7 +157,15 @@ def main() -> None:
         else:
             per_lapisan[kunci] = olah_lapisan_biasa(kunci, run, FORECAST_STEPS)
 
+    # Cegah deployment kosong ketika NOMADS sedang tidak tersedia.
+    for key in ("temp_surface", "wind_surface", "rain_surface"):
+        steps = {f["forecast_step_hours"] for f in per_lapisan[key]}
+        if not {0, 3, 6, 9, 12}.issubset(steps) or max(steps) < 72:
+            raise RuntimeError(f"Data inti {key} belum cukup untuk diterbitkan")
     katalog = susun_katalog(run, per_lapisan)
+    w, s, e, n = katalog["region"]["bounds"]
+    katalog["region"]["image_bounds"] = [w-0.125, s-0.125, e+0.125, n+0.125]
+    gabung(katalog)
     (OUTPUT_DIR / "catalog.json").write_text(json.dumps(katalog, indent=2))
 
     jumlah = sum(len(v) for v in per_lapisan.values())

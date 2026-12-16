@@ -1,302 +1,105 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="id">
-<head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>Template Praktikum</title>
-  <meta name="description" content="Peta cuaca interaktif Indonesia: angin, hujan, suhu, kelembapan, awan, dan tekanan dari model GFS. Klik lokasimu untuk prakiraan detail per jam." />
-  <link rel="icon" type="image/png" href="favicon.png" />
-  <!-- Open Graph / kartu preview saat link dibagikan.
-       Alamatnya DIPINDAH 5 Sep 2026 dari GitHub Pages ke domain sendiri.
-       Bukan cuma kosmetik. og:url memberi tahu mesin pencari mana alamat
-       RESMI halaman ini, dan yang lama menyuruhnya menganggap alamat
-       GitHub yang asli sedangkan domain sendiri cuma salinan. og:image
-       yang menunjuk ke sana juga membuat kartu pratinjaunya bergantung
-       pada repo lama tetap hidup. -->
-  <meta property="og:type" content="website" />
-  <meta property="og:site_name" content="Template Praktikum" />
-  <meta property="og:title" content="Template Praktikum" />
-  <meta property="og:description" content="Angin, hujan, suhu, awan, dan tekanan untuk seluruh Indonesia. Klik lokasimu untuk prakiraan detail per jam." />
-  <meta property="og:image:width" content="1400" />
-  <meta property="og:image:height" content="875" />
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Template Praktikum" />
-  <meta name="twitter:description" content="Angin, hujan, suhu, awan, dan tekanan untuk seluruh Indonesia. Klik lokasimu untuk prakiraan detail per jam." />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet-velocity@1.7.0/dist/leaflet-velocity.css" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <!-- Geologica, satu keluarga untuk seluruh app. Archivo Black, Space Grotesk,
-       dan JetBrains Mono DIBUANG 8 Sep 2026 bersama gaya neubrutalism-nya. -->
-  <link href="https://fonts.googleapis.com/css2?family=Geologica:wght@100..900&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
-  <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400..700&display=swap" rel="stylesheet" />
-  <!-- Ajakan main Adu Cuaca. Satu berkas gaya dan satu berkas
-       skrip, dipakai bersama semua halaman. Markahnya ditanam
-       sendiri oleh ajak.js, jangan ditulis tangan di sini. -->
-  <link rel="stylesheet" href="../ajak.css" />
-</head>
-<body>
-  <div id="stage">
-    <div id="map"></div>
-
-    <!-- Overlay UI (pointer-events none; panel di-enable) -->
-    <div id="ui">
-      <!-- ============ TOP ============ -->
-      <div class="ui-top">
-        <!-- ============ IDENTITAS, POJOK KIRI ATAS ============
-             DIKELUARKAN dari kartu Parameter 9 Sep 2026 atas permintaan user.
-             Tidak ada kotak, tidak ada bingkai, tidak ada bayangan. Yang
-             menaunginya cuma scrim di bawahnya.
-
-             Scrim itu bidang selebar header yang MENGGELAPKAN apa pun di
-             belakangnya lewat backdrop-filter, lalu dipudarkan ke bawah pakai
-             mask. Jadi dia mengikuti latar, bukan menimpanya dengan satu
-             warna mati. Peta bisa biru laut, bisa hijau daratan, bisa putih
-             awan, dan tulisan putih di atasnya tetap terbaca di ketiganya.
-             Sengaja pointer-events none, dia cuma naungan. -->
-        <div class="scrim" aria-hidden="true"></div>
-        <!-- Kembaran scrim header, cuma dibalik ke atas. Menaungi jam berlaku,
-             kotak slider, dan legenda yang sekarang berdiri langsung di atas
-             peta tanpa bidang putih di bawahnya. -->
-        <div class="scrim scrim--bawah" aria-hidden="true"></div>
-        <!-- ============ STATUS DATA ============
-             Badge "Last update" dan "Akurasi" DIPINDAH dari bilah bawah ke
-             sini 9 Sep 2026, diminta user. Tempatnya di ruang kosong antara
-             identitas dan kartu Parameter.
-             Tanpa isian, cuma garis, sebab dua duanya cuma keterangan, bukan
-             tombol, dan bidang pekat di sini akan menyaingi identitas tepat
-             di atasnya.
-             CATATAN, app.js punya placeFreshBadge() yang MEMINDAHKAN badge ini
-             sendiri tiap layar berubah ukuran. Tujuan desktopnya sudah diubah
-             ke ".status", kalau tidak dia akan ditarik balik ke bilah bawah. -->
-        <div class="status">
-          <div id="data-fresh" class="fresh-badge" title="Waktu inisiasi model GFS terakhir">
-            <span class="material-symbols-outlined fresh-ico">error</span>
-            <span class="mono" id="fresh-text"></span>
-            <!-- Asal data + tanda segar. Dot HIJAU berarti datanya dimasak hari
-                 ini, MERAH berarti belum ada kiriman baru hari ini. Labelnya
-                 menyebut asalnya: "cirrus" itu server ITERA lewat hostingan ini
-                 sendiri, "GitAction" berarti kiriman cirrus sudah lebih dari 24
-                 jam tidak masuk sehingga situs memakai cadangan yang dimasak
-                 GitHub Actions. Dot KUNING menandai keadaan cadangan itu. -->
-            <span class="fresh-src" id="fresh-src">
-              <i class="fresh-dot" aria-hidden="true"></i>
-              <span id="fresh-src-text">GitAction</span>
-            </span>
-            <span class="material-symbols-outlined fresh-chev">chevron_right</span>
-          </div>
-          <!-- Parameter yang sedang tampil. Dipindah ke sini 19 Oktober 2026
-               atas permintaan pemilik, dulu namanya menempel di kepala legenda
-               tepat di atas bilah warna. Gayanya sengaja sama persis dengan
-               badge Last update di atasnya, dan dia IKUT BERPINDAH bersama
-               badge itu waktu layar menyempit, lihat penempat badge di app.js. -->
-          <div id="par-badge" class="fresh-badge par-badge" hidden>
-            <span class="material-symbols-outlined fresh-ico" id="par-badge-ico">tune</span>
-            <span id="par-badge-text"></span>
-          </div>
-        </div>
-
-        <div class="ident">
-          <div class="brand-row">
-            <div class="panel brand">
-              <img class="itera-logo" src="img/logo-itera.png" width="217" height="263" alt="Institut Teknologi Sumatera" />
-              <span class="itera-pisah" aria-hidden="true"></span>
-              <div class="brand-text">
-                <strong>Template Praktikum</strong>
-              </div>
-            </div>
-          </div>
-
-          <!-- Wadah catatan siklon + ITCZ. Keduanya mengalir dalam kolom flex agar
-               saat satu banner memuai (dropdown), yang lain terdorong turun.
-               Desktop: absolute (mengambang tengah-atas). HP: mengalir di bawah brand. -->
-        </div>
-
-        <!-- Banner siklon dan ITCZ. DIPINDAH keluar dari kolom kiri 8 Sep 2026,
-             sebab kolom itu sekarang tinggal di dalam kartu Parameter yang bisa
-             tertutup, sedangkan banner ini harus tetap terlihat. -->
-
-        <!-- kiri: layer + model -->
-        <!-- ============ KARTU TEPI KIRI, PARAMETER ============
-             Pola "Stock Information" dari raja.co.id. Tulang punggung tipis
-             menempel di tepi layar, labelnya diputar 90 derajat, badannya
-             melebar keluar waktu ditekan. Peta tetap penuh, tidak ada panel
-             yang menahan ruang waktu tertutup.
-             Kartu identitas IKUT DI DALAM sini, jadi
-             tepi kiri layar benar benar bersih. -->
-        <!-- Rel kiri. Dua kartu bertumpuk tegak dengan jarak di antaranya. -->
-        <div class="rel rel--kiri">
-        <aside class="sisi sisi--kiri" id="sisi-param">
-          <button type="button" class="sisi-spine" id="spine-param"
-                  aria-controls="sisi-param" aria-expanded="false">
-            <span class="material-symbols-outlined sisi-ico">tune</span>
-            <span class="sisi-lbl">Parameter</span>
-          </button>
-          <div class="sisi-body">
-        <div class="col">
-          <!-- brand + panah pindah ke Smokewatch (kontainer saudara, geser ke kanan) -->
-          <div class="layer-bar">
-            <!-- HP: kepala dropdown "Parameter" (desktop disembunyikan) -->
-            <button id="param-toggle" class="param-toggle" aria-label="Parameter cuaca">
-              <span class="material-symbols-outlined param-ico">tune</span>
-              <span class="param-lbl">Parameter</span>
-              <span class="material-symbols-outlined param-caret">expand_more</span>
-            </button>
-            <div class="panel layers">
-              <button class="layer-btn" data-layer="wind_surface" data-tip="Angin">
-                <span class="material-symbols-outlined">air</span> <span class="lb-txt">Angin</span>
-              </button>
-              <button class="layer-btn active" data-layer="rain_surface" data-tip="Hujan"><span class="material-symbols-outlined">rainy</span> <span class="lb-txt">Hujan</span></button>
-              <button class="layer-btn" data-layer="rain_accum_surface" data-tip="Akum. Hujan 24J"><span class="material-symbols-outlined">water_drop</span> <span class="lb-txt">Akum. Hujan 24J</span></button>
-              <button class="layer-btn" data-layer="temp_surface" data-tip="Suhu"><span class="material-symbols-outlined">thermostat</span> <span class="lb-txt">Suhu</span></button>
-              <button class="layer-btn" data-layer="humidity_surface" data-tip="Kelembapan"><span class="material-symbols-outlined">humidity_percentage</span> <span class="lb-txt">Kelembapan</span></button>
-              <button class="layer-btn" data-layer="cloud_surface" data-tip="Awan"><span class="material-symbols-outlined">cloud</span> <span class="lb-txt">Tutupan Awan</span></button>
-              <button class="layer-btn" data-layer="pressure_surface" data-tip="Tekanan"><span class="material-symbols-outlined">speed</span> <span class="lb-txt">Tekanan</span></button>
-              <button class="layer-btn" data-layer="storm_potential" data-tip="Convective Available Potential Energy, bahan bakar badai"><span class="material-symbols-outlined">thunderstorm</span> <span class="lb-txt">CAPE</span></button>
-              <button class="layer-btn" data-layer="cin_surface" data-tip="Convective Inhibition, penahan naiknya udara"><span class="material-symbols-outlined">shield</span> <span class="lb-txt">CIN</span></button>
-            </div>
-            <!-- Buka-tutup panel kiri (Parameter + Model). Menempel di sisi kontainer
-                 Parameter, sejajar tengahnya. Desktop saja; di HP sudah ada dropdown. -->
-            <button id="panel-toggle" class="panel-toggle" aria-label="Sembunyikan panel" title="Sembunyikan panel">
-              <span class="material-symbols-outlined">chevron_left</span>
-            </button>
-          </div>
-
-          <!-- HP-only: pemilih LEVEL, di bawah Parameter, mekanisme buka-tutup sama.
-               Desktop pakai dropdown LEVEL di panel .selects; kontainer ini display:none. -->
-        </div>
-
-          </div>
-        </aside>
-
-        <!-- Kartu MODEL, terpisah dari Parameter atas permintaan user.
-             Tombolnya sendiri, dan letaknya PERSIS DI BAWAH kartu Parameter.
-             Karena dua duanya duduk di satu rel berkolom, waktu Parameter
-             dibuka tinggi kartunya bertambah dan tombol Model ikut turun
-             sendiri, tidak pernah tertimpa. -->
-        <aside class="sisi sisi--kiri" id="sisi-model">
-          <button type="button" class="sisi-spine" id="spine-model"
-                  aria-controls="sisi-model" aria-expanded="false">
-            <span class="material-symbols-outlined sisi-ico">layers</span>
-            <span class="sisi-lbl">Model</span>
-          </button>
-          <div class="sisi-body">
-            <div class="col col-model">
-              <div class="panel selects">
-                <div class="field">
-                  <div class="label-caps">MODEL</div>
-                  <div class="select-wrap">
-                    <select id="model-select"></select>
-                    <span class="material-symbols-outlined">arrow_drop_down</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </aside>
-        </div>
-
-        <!-- Alat peta yang DIKELUARKAN dari kartu Fitur atas permintaan user.
-             Bahasa, pencarian, dan zoom itu perabot peta yang dipakai terus
-             menerus, bukan fitur yang sesekali dibuka, jadi tempatnya di luar
-             kartu. Kotak carinya langsung bisa diketik, tidak perlu ditekan
-             dulu. Tombol cari lamanya tetap ada di markup tapi disembunyikan,
-             app.js masih memasang pendengar di sana. -->
-        <div class="alat">
-          <div class="alat-baris">
-            <!-- Menu header. Dulu dua ikon bulat di sebelah identitas, sekarang
-                 tautan berlabel bergaris rambut di atasnya, pola yang sama
-                 persis dengan menu di landing. Diminta user.
-                 Kelas dan id LAMA DIPERTAHANKAN, app.js masih memasang
-                 pendengar di #nav-arrow. Panahnya sendiri sudah tidak menyimpan
-                 kartu apa apa lagi, dia langsung menuju Smokewatch. -->
-            <div class="search-wrap">
-              <button id="search-btn" class="icon-btn" aria-label="Cari kota / kabupaten" data-tip="Cari"><span class="material-symbols-outlined">search</span></button>
-              <div id="search-box" class="search-box">
-                <input id="search-input" type="text" placeholder="Cari kota atau kabupaten" autocomplete="off" />
-                <div id="search-results" class="search-results"></div>
-              </div>
-            </div>
-            <div class="lang">
-              <button class="active">ID</button>
-              <button disabled title="Segera">EN</button>
-            </div>
-          </div>
-          <!-- Layar penuh, sejajar di kiri tombol zoom. Tanpa label,
-               cukup ikon, keterangannya di aria-label untuk pembaca layar. -->
-          <div class="zoom-baris">
-            <div class="zoom zoom--fs">
-              <button id="fs-btn" aria-label="Layar penuh" title="Layar penuh"><span class="material-symbols-outlined">fullscreen</span></button>
-            </div>
-            <div class="zoom">
-              <button id="zoom-in" aria-label="Perbesar"><span class="material-symbols-outlined">add</span></button>
-              <button id="zoom-out" aria-label="Perkecil"><span class="material-symbols-outlined">remove</span></button>
-            </div>
-          </div>
-        </div><!-- .alat -->
-      </div><!-- .ui-top -->
-
-      <!-- ============ BOTTOM: slider (kiri) + legenda (kanan) ============ -->
-      <div class="ui-bottom">
-        <!-- timeline / slider — bawah kiri -->
-        <div class="panel timeline">
-          <div class="tl-btns">
-            <button id="play-btn" class="tl-btn" title="Play/Pause"><span class="material-symbols-outlined" id="play-icon">play_arrow</span></button>
-          </div>
-          <div class="tl-main">
-            <div class="tl-cur"><span class="mono" id="valid-time">—</span></div>
-            <input type="range" id="time-slider" min="0" max="0" value="0" step="1" />
-            <div id="tl-ticks" class="tl-ticks"></div>
-          </div>
-        </div>
-
-        <!-- legenda — bawah kanan (legenda ikon kondisi di atas, muncul saat toggle) -->
-        <div class="legend-col">
-          <!-- Kredit sumber data. WAJIB, bukan hiasan. ECMWF open data itu
-               CC BY 4.0 yang mengharuskan kalimat penyebutannya DITAMPILKAN,
-               dan Esri juga minta alasnya disebut. Sebelum ini atribusinya
-               memang sudah ditulis di `attribution:` tileLayer, tapi petanya
-               dibuat dengan attributionControl: false sehingga tidak pernah
-               ada satu pun yang dirender. Teksnya diisi app.js, sebab syarat
-               tiap model berbeda dan ganti model memuat ulang halaman. -->
-          <div class="kredit">
-            <span id="kredit-data"></span>
-            <span class="kredit-alas" id="kredit-alas"></span>
-          </div>
-          <!-- Tombol memunculkan lagi panel titik, DI ATAS bar legenda dan
-               rata kanan, diminta pemilik. Sebelumnya mengambang bebas di
-               pojok kanan bawah dan tertimpa bar legenda ini, jadi tidak
-               pernah ketemu. Hanya tampil sesudah ada titik dipilih. -->
-          <button id="pt-reopen" title="Tampilkan lagi panel titik"><span class="material-symbols-outlined">expand_less</span>Panel titik</button>
-          <!-- Legenda ALAS. Cuma muncul waktu sebuah layer digambar di atas
-               layer lain, dan untuk sekarang itu cuma AMV yang duduk di
-               atas Brightness Temperature. Dua sistem warna di satu layar
-               WAJIB dua keterangan, kalau tidak warna awannya jadi hiasan
-               yang tidak ada yang bisa membacanya. -->
-          <div class="legend-alas-baris" id="legend-alas" hidden>
-            <div class="legend-panel">
-              <div class="legend-head mono" id="legend-alas-head">°C</div>
-              <div class="legend" id="legend-alas-cells"></div>
-            </div>
-          </div>
-          <div class="legend-panel">
-            <div class="legend-head mono" id="legend-head">KNOTS</div>
-            <div class="legend" id="legend-cells"></div>
-          </div>
-        </div>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>Peta Cuaca Indonesia · ITERA</title>
+  <link rel="icon" href="favicon.png" />
+  <link rel="stylesheet" href="cuaca/style.css" />
+  <body>
+    <header>
+      <div class="brand">
+        <svg width="42" height="42" viewBox="0 0 48 48" fill="none">
+          <rect width="48" height="48" rx="14" fill="#0064b9" />
+          <circle cx="30" cy="16" r="7" fill="#ffca53" />
+          <path fill="#fff" d="M13 29a6 6 0 0 1 .5-12 9 9 0 0 1 17.2 2.2 5 5 0 0 1-.7 10Z" />
+          <path stroke="#96efff" stroke-width="3" stroke-linecap="round" d="M10 34h19q8 0 9-5M17 39h10" />
+        </svg>
+        <div>Peta Cuaca Indonesia<small>ITERA</small></div>
       </div>
-    </div>
-
-    <!-- Toast kecil (mis. "Link disalin") -->
-    <!-- Pesan pemuatan dan mode kosong. showLoadMsg() menulis ke sini. -->
-    <div id="loading">Memuat data model...</div>
-    <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  </div><!-- #stage -->
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://unpkg.com/leaflet-velocity@1.7.0/dist/leaflet-velocity.min.js"></script>
-  <script src="sisi.js" defer></script>
-  <script src="app.js"></script>
-</body>
+      <div class="lookup">
+        <i data-icon="search"></i
+        ><input
+          id="search"
+          placeholder="Cari desa, kecamatan atau kota"
+          autocomplete="off"
+          aria-label="Cari lokasi"
+          aria-controls="hits"
+          aria-expanded="false"
+        /><kbd>/</kbd>
+        <div id="hits" role="listbox"></div>
+      </div>
+      <div class="about">
+        <select id="model" aria-label="Model peta">
+          <option value="gfs">GFS</option>
+          <option value="ifs">ECMWF IFS</option>
+          <option value="aifs">ECMWF AIFS</option></select
+        ><button id="help" title="Informasi data dan cara penggunaan" aria-label="Informasi">
+          <i data-icon="info"></i>
+        </button>
+      </div>
+    </header>
+    <main>
+      <div
+        id="map"
+        tabindex="0"
+        aria-label="Peta interaktif. Geser dengan tombol panah, gunakan plus dan minus untuk zoom."
+      >
+        <canvas id="base"></canvas><canvas id="flow"></canvas>
+        <div id="labels"></div>
+      </div>
+      <nav id="layers" aria-label="Parameter peta"></nav>
+      <div id="tools">
+        <div>
+          <button id="plus" aria-label="Perbesar" title="Perbesar"><i data-icon="plus"></i></button
+          ><button id="minus" aria-label="Perkecil" title="Perkecil"><i data-icon="minus"></i></button>
+        </div>
+        <button id="center" aria-label="Kembali ke lokasi pilihan" title="Kembali ke lokasi pilihan">
+          <i data-icon="center"></i></button
+        ><button id="anim" aria-label="Animasi angin" title="Animasi angin">
+          <i data-icon="motion"></i>
+        </button>
+      </div>
+      <div id="scale"></div>
+      <div id="credits"></div>
+      <button id="status" title="Informasi siklus dan sumber"></button>
+      <div id="message" hidden role="status"></div>
+      <div id="notice">Memuat peta Indonesia…</div>
+    </main>
+    <section id="dock">
+      <div class="timeline">
+        <button id="play" aria-label="Putar waktu"></button><strong id="when"></strong
+        ><button id="now">Kini</button>
+        <div class="track">
+          <input type="range" aria-label="Waktu peta" min="0" max="23" value="4" id="time" />
+          <div id="ticks"></div>
+        </div>
+        <button id="extra" title="Bandingkan model, BMKG, ERA5 dan grafik">Detail</button
+        ><button
+          id="collapse"
+          aria-expanded="true"
+          aria-label="Ciutkan prakiraan"
+          title="Ciutkan prakiraan"
+        >
+          <i data-icon="down"></i>
+        </button>
+      </div>
+      <div id="detail">
+        <aside id="summary"></aside>
+        <div id="keys"></div>
+        <div
+          id="table"
+          tabindex="0"
+          aria-label="Prakiraan setiap tiga jam, geser untuk jam berikutnya"
+        ></div>
+      </div>
+    </section>
+    <dialog id="modal">
+      <button id="close" aria-label="Tutup"><i data-icon="close"></i></button>
+      <div id="dialog-body"></div>
+    </dialog>
+    <script src="cuaca/core.js"></script>
+    <script src="cuaca/peta.js"></script>
+    <script src="cuaca/wilayah.js"></script>
+    <script src="cuaca/panel.js"></script>
+  </body>
 </html>

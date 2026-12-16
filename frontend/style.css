@@ -3078,3 +3078,68 @@ body { font-weight: 200; }
    Sudah berlaku sejak dulu untuk model yang katalognya tanpa `akurasi`,
    dan ketahuan waktu lencana sonde ditambahkan. */
 #acc-badge[hidden], #acc-badge-sonde[hidden] { display: none; }
+
+/* Pencarian di atas tombol zoom, termasuk saat daftar digulir di HP. */
+.alat .search-wrap { z-index: 5; }
+.alat .search-results { max-height: min(300px, 42dvh); }
+.alat .search-item[aria-selected="true"] { background: #dceeff; color: #103965; }
+.alat .search-empty { color: var(--ink); }
+.lokasi-pilihan {
+  box-sizing: border-box;
+  background: #0071ce;
+  border: 3px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #113855, 0 2px 8px #0007;
+}
+@media (max-width: 600px) {
+  .alat .search-box { width: min(225px, 52vw); }
+  .alat .search-box input { font-size: 16px; }
+  .alat .search-results { left: auto; width: min(260px, 65vw); }
+}
+#cuaca-titik {
+  position:absolute; z-index:499; right:20px; top:135px; pointer-events:auto;
+  width:min(374px,calc(100vw - 32px)); max-height:calc(100dvh - 270px);
+  overflow:auto; background:#fcfdff; color:#183952; border-radius:16px; padding:18px;
+  font:400 14px/1.4 var(--font-ui); box-shadow:0 8px 34px #07203242;
+}
+#cuaca-titik [hidden],#cuaca-titik[hidden],#kini[hidden]{display:none!important}
+#cuaca-titik h2 {font-size:20px; margin:0 32px 2px 0; line-height:1.25; color:#082d4e}
+#cuaca-titik p,#lokasi-status {font-size:13px;color:#506779;margin:7px 0 0}
+#cuaca-titik label{display:block;margin:14px 0 5px;font-weight:600}
+#cuaca-titik button,.alat .search-results button {background:#e7f0fa; color:#004e84; border:none; border-radius:8px; padding:8px;cursor:pointer;font:inherit}
+#cuaca-titik #tutup-titik{float:right;width:32px;height:32px;padding:0;font-size:23px}
+#cuaca-titik input,#cuaca-titik select{width:100%;background:white;border:1px solid #bbccdb;border-radius:7px;padding:8px;margin-bottom:8px;color:#183952;font:inherit;appearance:auto}
+#cuaca-titik a{color:#075893; display:inline-block;font-size:13px;margin-top:6px}
+.lok-scroll{max-height:22dvh;min-height:110px;overflow:auto;position:relative}
+.lok-scroll table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+.lok-scroll td,.lok-scroll th{text-align:right; padding:7px 3px;border-bottom:1px solid #e1eaf0}
+.lok-scroll th{position:sticky;top:0;background:#eaf2f8;color:#244662}
+.lok-scroll td:first-child,.lok-scroll th:first-child{text-align:left;white-space:nowrap}
+.lok-scroll .dekat{background:#d1f6ec;color:#115e4f;font-weight:600}
+.alat .search-results{width:min(335px,78vw);left:auto;right:0;background:#fff;color:#19334c}
+.alat .search-item{font-size:14px;font-weight:400;color:#19334c}
+.alat .search-item small{display:block;font-size:13px;color:#506779}
+.alat .search-results button{width:100%;font-size:14px}
+.tl-main .tl-cur{left:50%;text-align:center;white-space:normal;width:min(400px,70vw)}
+.tl-main .tl-cur .mono{font-size:13px;letter-spacing:.02em;font-weight:450;text-shadow:0 1px 3px #09253a}
+@media(max-width:700px){
+  #cuaca-titik{top:auto;bottom:12px;right:12px;z-index:501;max-height:47dvh;width:calc(100vw - 24px);padding:14px}
+  .alat .lang{display:none}
+  .alat .search-box{width:44vw}
+  .alat .search-box input{font-size:14px}
+  .alat .search-results{max-height:33dvh}
+  .tl-main .tl-cur{width:60vw}
+}
+@media(max-height:510px){#cuaca-titik{top:auto;bottom:8px;max-height:60dvh;z-index:501}}
+
+#baru:not([hidden]){position:absolute;top:16%;left:50%;transform:translateX(-50%);z-index:504;background:#093d62;color:white;border:1px solid white;border-radius:12px;cursor:pointer;padding:10px 15px}
+#loading button{cursor:pointer;margin-top:10px;padding:6px 12px}
+#stage .lokasi-pilihan{border-width:3px}
+@media(max-width:700px){.alat:has(.search-item){z-index:505}#stage:has(.search-item) #cuaca-titik{visibility:hidden}}
+#kini[aria-pressed="true"] {background:#fff;color:#0a4064;}
+.tl-tick.sekarang .tl-tick-mark {background:#73ffcf;width:4px;height:11px}
+.pilih-waktu:not(:empty){display:flex;gap:4px;flex-wrap:wrap;margin:2px 0 9px}
+#cuaca-titik .pilih-waktu button {font-size:13px;padding:7px 5px}
+#cuaca-titik .pilih-waktu button[aria-pressed="true"] {color:white;background:#115893}
+@media(max-width:780px){.tl-tick.day .tl-tick-lbl{font-size:10px;letter-spacing:0}
+.tl-ticks:has(.tl-tick:nth-child(35)) .tl-tick.day .tl-tick-lbl {transform:rotate(-28deg);transform-origin:center top}}

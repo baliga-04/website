@@ -62,52 +62,10 @@
 // berkasnya ada atau tidak, jadi kalau satu run gugur di tengah dan satu
 // berkas tidak tertulis, tombolnya hilang sendiri alih alih mengejar 404.
 const MODELS = {
-  /* SATU MODEL SAJA. Keluarannya dibaca dari folder di repo ini sendiri,
-     yaitu hasil pipeline yang diterbitkan GitHub Pages. */
-  gfs: {
-    base: "data/output/gfs/",
-    label: "NOAA/NCEP GFS - 28 km",
-    ekstra: false,
-    dx: 0.25,
-    warna: "#1679AB",
-    kredit: "Data: NOAA/NCEP GFS, domain publik.",
-  },
+  gfs: {base:"data/output/gfs/",label:"NOAA GFS · 0,25°",dx:0.25,ekstra:false,warna:"#1679AB",kredit:"NOAA/NCEP GFS · domain publik"},
+  era5: {base:"data/output/era5/",label:"ERA5 · Arsip",dx:0.25,ekstra:false,warna:"#1679AB",kredit:"Copernicus Climate Change Service · ERA5"},
 };
-
-
-// ================= SAKLAR MODEL =================
-// Atmosight tahap awal SENGAJA cuma menampilkan GFS. Model lain tidak dihapus,
-// cuma dimatikan, supaya bisa dinyalakan lagi tanpa menulis apa pun dari nol.
-//
-// CARA MENYALAKAN LAGI, ubah false jadi true di bawah ini. Tapi ingat,
-// menyalakan di sini CUMA memunculkan pilihannya di dropdown. Yang membuat
-// petanya berisi itu ADA DATANYA di base path model bersangkutan. Kalau cuma
-// yang di sini dinyalakan, pilihannya muncul tapi peta kosong.
-//
-// Catatan lama di sini menyuruh menyalakan MASAK_MODEL_EXTRA di
-// .github/workflows/deploy.yml juga. ITU SUDAH TIDAK BERLAKU di repo ini.
-// Repo ini isinya tampilan saja dan tidak punya workflow. Yang memasak data
-// sekarang server ITERA, dan dia mengirim hasilnya langsung ke folder
-// data/output di hostingan.
-//
-// wrf9 DINYALAKAN 5 September 2026, sebab server ITERA sudah menjalankan
-// WRF-Chem yang keluaran meteorologinya mengisi slot ini. Sebelum kirimannya
-// mendarat, pilihannya muncul tapi masuk mode kosong, dan itu memang benar.
-//
-// WRF Citarum DIBUANG 5 September 2026 atas permintaan pemilik. Dia arsip ITB
-// 2018-2019 dengan domain kecil sekitar Jawa, tidak pernah dinyalakan di sini,
-// dan tidak ada yang akan mengisinya. Kodenya masih utuh di repo Kertas Cuaca
-// kalau suatu saat diperlukan lagi.
-const MODEL_AKTIF = {
-  gfs: true,
-  /* ECMWF DINYALAKAN 21 Oktober 2026. Datanya belum ada di hostingan, yang
-     mengisinya untuk sekarang alur kerja kita sendiri di GitAction, dan
-     ambilKatalog() otomatis memakai cadangan selama folder di hostingan
-     masih kosong. Begitu server mengirimnya, dia pindah sendiri ke sana. */
-  ec9: true,
-  wrf9: true,          // keluaran meteorologi WRF-Chem 9 km dari server ITERA
-  hima: true,          // citra Himawari-9, PENGAMATAN bukan ramalan
-};
+const MODEL_AKTIF = {gfs:true,era5:true};
 const modelHidup = (id) => !!MODELS[id] && MODEL_AKTIF[id] === true;
 
 // Model PAJANGAN. Sengaja cuma dipamerkan di dropdown supaya rencananya
@@ -214,6 +172,14 @@ async function ambilKatalog() {
   let res;
   try { res = await fetchUlang(MODEL.base + "catalog.json", { cache: "no-store" }); }
   catch (e) { return null; }                 // jaringan mati, dua kali
+  // Uji lokal tanpa mengunduh semua GRIB. Hanya gunakan publikasi milik proyek ini.
+  if (res.status===404 && MODEL_ID==="gfs" && ["127.0.0.1","localhost"].includes(location.hostname)) {
+    const remote="https://baliga-04.github.io/website/data/output/gfs/";
+    try {
+      const demo=await fetch(remote+"catalog.json",{cache:"no-store"});
+      if(demo.ok){DATA_BASE=remote; res=demo;}
+    } catch { /* Tetap dapat memakai panel lokasi. */ }
+  }
   if (!res.ok) return res.status === 404 ? null : res;
   katalogMendarat = res.headers.get("last-modified");
   return res;
@@ -579,6 +545,15 @@ function setupModelSelect() {
     o.value = id;
     o.textContent = m.label;
     sel.appendChild(o);
+    if (id !== "gfs" && id !== MODEL_ID) {
+      o.disabled = true;
+      o.textContent = m.label + " (perlu impor)";
+      fetch(m.base+"catalog.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(c=>{
+        if(c && Object.values(c.layers||{}).some(v=>v.frames?.length)){
+          o.disabled=false; o.textContent=c.model_label || m.label;
+        }
+      }).catch(()=>{});
+    }
   }
   // Model pajangan ditempel di ekor, mati dan tak bisa dipilih.
   for (const m of MODEL_PAJANGAN) {
@@ -807,7 +782,7 @@ if (EMBED) {
 // Kotak inti tampilan awal. Default = domain GFS. Model lain boleh membawa
 // kotaknya sendiri lewat catalog.region.view_core, jadi WRF membingkai Jawa
 // bukan seluruh Asia Tenggara. Diganti di init() setelah katalog terbaca.
-let VIEW_CORE = L.latLngBounds([-28, 68], [28, 174]);
+let VIEW_CORE = L.latLngBounds([-12, 94], [7, 142]);
 
 // dark_NOLABELS, bukan dark_all. Alas sudah punya lapisan label sendiri di pane
 // "labels"; kalau alasnya juga membawa nama, namanya muncul dua kali di tempat yang
@@ -1228,6 +1203,7 @@ function buildTicks() {
      berjarak supaya tidak berdesakan. */
   const hariAwal = toWIB(frames[0].valid_time).getUTCDate();
   const sehariSaja = frames.every((f) => toWIB(f.valid_time).getUTCDate() === hariAwal);
+  const kini = catalog?.arsip || layerHarian(activeLayer) ? -1 : nearestNowIndex();
   const langkahJam = Math.max(1, Math.round(n / 5));
   wrap.innerHTML = frames.map((f, i) => {
     const wib = toWIB(f.valid_time);
@@ -1241,6 +1217,7 @@ function buildTicks() {
       : day !== prevDay;
     prevDay = day;
     const pos = n === 1 ? 0 : (i / (n - 1)) * 100;
+    const marker=i===kini&&Math.abs(Date.parse(f.valid_time)-Date.now())<=5400000?" sekarang":"";
     const edge = i === 0 ? " edge-start" : (i === n - 1 ? " edge-end" : "");
     // Mark untuk tiap frame; label TANGGAL saja (di pergantian hari) biar tak berdesakan.
     const lbl = isDay
@@ -1248,7 +1225,7 @@ function buildTicks() {
       : (sehariSaja && (i % langkahJam === 0 || i === n - 1)
         ? `<span class="tl-tick-lbl">${String(wib.getUTCHours()).padStart(2, "0")}:${String(wib.getUTCMinutes()).padStart(2, "0")}</span>`
         : "");
-    return `<div class="tl-tick${isDay ? " day" : (lbl ? " jam" : "")}${edge}" style="left:${pos}%">` +
+    return `<div class="tl-tick${isDay ? " day" : (lbl ? " jam" : "")}${edge}${marker}" style="left:${pos}%">` +
       `<span class="tl-tick-mark"></span>${lbl}</div>`;
   }).join("");
 }
@@ -1295,6 +1272,7 @@ async function loadVelocity(vj) {
   const res = await fetch(DATA_BASE + vj);
   if (!res.ok) throw new Error("Gagal memuat " + vj);
   const data = await res.json();
+  if(dataCache.size>=8)dataCache.delete(dataCache.keys().next().value);
   dataCache.set(vj, data);
   return data;
 }
@@ -1385,6 +1363,7 @@ function renderLegend(layerKey) {
 
 function setActiveLayer(layerKey) {
   if (!catalog || !catalog.layers[layerKey] || layerKey === activeLayer) return;
+  const preserveTime=frames[current]?.valid_time;
   activeLayer = layerKey;
   activeBase = BASE_OF[layerKey] || layerKey;   // tombol yang menyala = kunci permukaan
   frames = catalog.layers[layerKey].frames;
@@ -1407,7 +1386,8 @@ function setActiveLayer(layerKey) {
   if (slider) slider.max = String(frames.length - 1);
   // Index frame tak sebanding antar-layer (harian ~8 frame vs per-jam ~27). Selalu
   // resolve ulang ke frame terdekat "sekarang" agar tak melompat ke awal data.
-  current = nearestNowIndex();
+  const saved=frames.findIndex(f=>f.valid_time===preserveTime);
+  current = !ikutiJam && saved>=0 ? saved : nearestNowIndex();
   showFrame(current);
   updateHash();
 }
@@ -1490,6 +1470,95 @@ function muatDuluBingkaiBerikut() {
 
 
 
+// Saat menggeser waktu, pertahankan jam yang dipilih sampai tombol jam ditekan.
+let ikutiJam = true;
+function modeJam(on) {
+  ikutiJam = on;
+  $("kini").setAttribute("aria-pressed",String(on));
+}
+function mulaiPembaruanGFS() {
+  const info=$("baru");
+  let busy=false;
+  const cek=async()=>{
+    if(document.hidden || busy)return;
+    busy=true;
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),20000);
+    try {
+      const response=await fetch(DATA_BASE+"catalog.json",{cache:"no-store",signal:controller.signal});
+      if(!response.ok)throw Error("Katalog belum tersedia");
+      const next=await response.json();
+      if(next.model!=="GFS" || !next.layers?.temp_surface?.frames?.length ||
+          !Number.isFinite(Date.parse(next.run_time)))throw Error("Data belum lengkap");
+      const newer=Date.parse(next.run_time)>Date.parse(catalog.run_time) ||
+        (next.run_time===catalog.run_time && Date.parse(next.generated_at)>Date.parse(catalog.generated_at));
+      if(newer){
+        // Jangan gambar raster dari domain lain di atas batas lama.
+        if(JSON.stringify(next.region)!==JSON.stringify(catalog.region) ||
+            !Object.values(next.layers).every(l=>l.frames?.length)){
+          info.textContent="Lapisan peta berubah · Muat ulang";
+          info.hidden=false;
+          return;
+        }
+        const oldTime=frames[current]?.valid_time;
+        catalog=next;
+        _harianCache.clear();
+        document.querySelectorAll(".layer-btn[data-layer]").forEach(btn=>{
+          btn.classList.toggle("disabled",!next.layers[btn.dataset.layer]);
+        });
+        katalogMendarat=response.headers.get("last-modified");
+        if(!catalog.layers[activeLayer]){
+          setPlay(false);
+          setActiveLayer(layerAwal(next,Object.keys(next.layers)));
+        }
+        frames=catalog.layers[activeLayer].frames;
+        windVelByTime={};
+        for(const f of catalog.layers.wind_surface?.frames||[]){
+          if(f.velocity_json)windVelByTime[f.valid_time]=f.velocity_json;
+        }
+        dataCache.clear();
+        praMuatUrl=null;
+        $("time-slider").max=String(frames.length-1);
+        const at=frames.findIndex(f=>f.valid_time===oldTime);
+        if(at<0)modeJam(true);
+        await showFrame(ikutiJam?nearestNowIndex():at);
+      }
+      info.hidden=true;
+    } catch {
+      info.textContent="Pembaruan tertunda · Coba lagi";
+      info.hidden=false;
+    } finally {
+      clearTimeout(timer);
+      busy=false;
+      updateFreshness();
+      buildTicks();
+      if(!playing){
+        const i=ikutiJam?nearestNowIndex():current;
+        if(i!==current)showFrame(i);
+        else tulisWaktu(frames[i]);
+      }
+    }
+  };
+  setInterval(cek,15*60*1000);
+  document.addEventListener("visibilitychange",cek);
+  info.onclick=()=>info.textContent.includes("Muat ulang")?location.reload():cek();
+}
+function tulisWaktu(frame){
+  const vt=$("valid-time");
+  if(!vt||!frame)return;
+  const delta=Date.parse(frame.valid_time)-Date.now();
+  const daily=layerHarian(activeLayer);
+  const state=catalog.arsip?"Arsip":daily?"Hujan 24 jam":
+    Math.abs(delta)<=5400000?"Estimasi saat ini":delta>0?"Prakiraan":"Riwayat model";
+  const valid=daily?fmtDay(frame.valid_time)+" UTC":fmtValid(frame.valid_time);
+  vt.textContent=MODEL_ID.toUpperCase()+" · "+state+" · "+valid;
+  const origin=frame.source_run||catalog.run_time;
+  const label=catalog.arsip?"Arsip":Date.now()-Date.parse(catalog.run_time)>18*3600000?"Data terlambat":"Awal model";
+  $("fresh-text").textContent=label+" · "+fmtValid(origin);
+  $("data-fresh").title="Waktu awal data yang ditampilkan. Siklus terbaru "+fmtValid(catalog.run_time);
+  $("time-slider").setAttribute("aria-valuetext",vt.textContent);
+}
+
 async function showFrame(i) {
   current = (i + frames.length) % frames.length;
   const frame = frames[current];
@@ -1536,8 +1605,7 @@ async function showFrame(i) {
     map.removeLayer(velocityLayer);
   }
 
-  const vt = $("valid-time");
-  if (vt) vt.textContent = layerHarian(activeLayer) ? fmtDay(frame.valid_time) : fmtValid(frame.valid_time);
+  tulisWaktu(frame);
   const ts = $("time-slider"); if (ts) ts.value = String(current);
   /* Isian silinder dan letak label waktu. Dua duanya dari satu angka yang
      sama, persen posisi slider, ditaruh di variabel CSS supaya CSS yang
@@ -1623,6 +1691,7 @@ async function langkahPutar() {
 }
 
 function setPlay(on) {
+  if(on)modeJam(false);
   playing = !!on;
   const ic = $("play-icon");
   if (ic) ic.textContent = playing ? "pause" : "play_arrow";
@@ -2327,11 +2396,11 @@ function tandaiSumber() {
      Yang berubah cuma titiknya, terisi kalau katalog mendarat dalam 24 jam
      terakhir dan bolong kalau lebih lama. Tidak ada warna ketiga. */
   const el = $("fresh-src-text"); if (!el) return;
-  el.textContent = "GitAction";
+  el.textContent = MODEL_ID.toUpperCase();
   const segar = !!catalog && segar24Jam(catalog);
   const wadah = $("fresh-src");
   if (wadah) {
-    wadah.title = segar
+    wadah.title = MODEL_ID !== "gfs" ? "Berkas impor model" : segar
       ? "Data diperbarui GitHub Actions dalam 24 jam terakhir"
       : "Belum ada pembaruan dari GitHub Actions dalam 24 jam terakhir";
     wadah.style.cursor = "";
@@ -2382,7 +2451,7 @@ function updateFreshness() {
   const tgl = `${hh}:${mm} WIB, ${w.getUTCDate()} ${MONTHS_ID[w.getUTCMonth()]} ${w.getUTCFullYear()}`;
   // Model arsip (WRF Citarum) tanggalnya 2018-2019. Kalau ditulis "Last update"
   // begitu saja orang mengira situsnya basi. Ditandai terang terangan.
-  el.textContent = catalog.arsip ? `ARSIP : ${tgl}` : `Last update : ${tgl}`;
+  el.textContent = (catalog.arsip ? "Arsip · " : "Awal model · ") + tgl;
   const badge = $("data-fresh");
   // Model arsip tanggalnya MEMANG lama. Kalau ditandai merah, orang mengira
   // situsnya rusak padahal itu justru isi yang dijanjikan. Jadi dibiarkan abu.
@@ -2488,7 +2557,7 @@ function updateHash() {
   const p = new URLSearchParams();
   p.set("l", activeLayer);
   const f = frames && frames[current];
-  if (f?.valid_time) p.set("t", f.valid_time);
+  if (f?.valid_time && (!ikutiJam || catalog?.arsip)) p.set("t", f.valid_time);
   if (sharedPoint) {
     p.set("p", sharedPoint.lat.toFixed(4) + "," + sharedPoint.lon.toFixed(4));
     if (sharedPoint.name) p.set("n", sharedPoint.name);
@@ -2515,7 +2584,7 @@ function restoreFromHash() {
   const t = p.get("t");
   if (t && frames) {
     const idx = frames.findIndex((f) => f.valid_time === t);
-    if (idx >= 0) { current = idx; showFrame(current); }
+    if (idx >= 0) { modeJam(idx===nearestNowIndex()); current = idx; showFrame(current); }
   }
 }
 
@@ -2568,43 +2637,7 @@ document.addEventListener("fullscreenchange", () => {
 
 
 // ================= SEARCH KOTA/KABUPATEN =================
-let places = null, placesLoading = null;
-async function loadPlaces() {
-  if (places) return places;
-  if (!placesLoading) placesLoading = fetch(ADMIN_BASE + "id_places.json")
-    .then((r) => r.json())
-    .then((a) => {
-      // b = nama tanpa prefix (utk cari "sleman"), f = nama penuh (lowercase).
-      // tier 0=ibukota provinsi, 1=kota, 2=kabupaten → menentukan mulai zoom berapa
-      // ikon kondisi kota boleh muncul (strategi anti-rame saat zoom-out).
-      places = a.map((p) => {
-        const tier = PROV_CAPITALS.has(p.n) ? 0 : (p.n.startsWith("Kota") ? 1 : 2);
-        const minZoom = tier === 0 ? 0 : (tier === 1 ? 5.5 : 6.5);
-        return { n: p.n, lat: p.lat, lon: p.lon, tier, minZoom,
-          b: p.n.replace(/^(Kabupaten|Kota) /, "").toLowerCase(), f: p.n.toLowerCase() };
-      });
-      return places;
-    });
-  return placesLoading;
-}
-function renderSearch(q) {
-  const box = $("search-results"); if (!box) return;
-  q = q.trim().toLowerCase();
-  if (!q || !places) { box.innerHTML = ""; return; }
-  const pre = [], sub = [];
-  for (const p of places) {
-    if (p.b.startsWith(q) || p.f.startsWith(q)) pre.push(p);       // awalan diprioritaskan
-    else if (p.b.includes(q) || p.f.includes(q)) sub.push(p);
-  }
-  const res = pre.concat(sub).slice(0, 12);
-  box.innerHTML = res.length
-    ? res.map((p) => `<div class="search-item" data-lat="${p.lat}" data-lon="${p.lon}">${p.n}</div>`).join("")
-    : '<div class="search-empty">Tak ada hasil</div>';
-}
-function pickPlace(lat, lon, name) {
-  map.setView([lat, lon], 8, { animate: true });
-  $("search-box")?.classList.remove("open");
-}
+// Pencarian dan prakiraan titik dikelola oleh lokasi.js.
 
 // ================= LABEL & IKON KONDISI PER KOTA =================
 // Kondisi cuaca titik dari hujan (mm/jam) + tutupan awan (%). sev = prioritas
@@ -3198,6 +3231,12 @@ function hideSkeleton() {
 function showLoadMsg(msg, asHtml) {
   const el = $("loading");
   if (el) { el[asHtml ? "innerHTML" : "textContent"] = msg; el.style.display = "block"; }
+  if (el) {
+    const dismiss=document.createElement("button");
+    dismiss.textContent="Tutup";
+    dismiss.onclick=()=>el.style.display="none";
+    el.append(document.createElement("br"), dismiss);
+  }
   hideSkeleton();
 }
 /* Belum ada data sama sekali. Peta, basemap, dan seluruh kerangka tetap jalan,
@@ -3300,6 +3339,7 @@ async function init() {
 
      setupModelSelect aman di sini, dia cuma membaca daftar MODELS yang sudah
      dideklarasikan di kepala berkas. */
+  setupPlaceSearch();
   setupModelSelect();      // dropdown MODEL, WAJIB duluan supaya tidak terjebak
 
   try {
@@ -3358,18 +3398,13 @@ async function init() {
     // Tombol tanpa data (atau diredupkan oleh level) diabaikan saat diklik.
     document.querySelectorAll(".layer-btn[data-layer]").forEach((btn) => {
       const key = btn.dataset.layer;
-      if (cat.layers[key]) {
-        btn.classList.remove("disabled");
-        // Pilih variabel TIDAK menutup dropdown; hanya tombol panah "Parameter" yg menutup.
-        btn.addEventListener("click", () => {
-          if (btn.classList.contains("disabled")) return;   // diredupkan (mis. di strato)
-          setPlay(false);          // ganti parameter selalu menghentikan putaran
-          activeBase = key;
-          setActiveLayer(resolveLayer(key));
-        });
-      } else {
-        btn.classList.add("disabled");
-      }
+      btn.classList.toggle("disabled", !cat.layers[key]);
+      btn.addEventListener("click", () => {
+        if (btn.classList.contains("disabled")) return;
+        setPlay(false);
+        activeBase=key;
+        setActiveLayer(resolveLayer(key));
+      });
       btn.classList.toggle("active", key === activeLayer);
     });
     renderLegend(activeLayer);
@@ -3484,6 +3519,7 @@ async function init() {
            justru MENYALAKAN putaran lalu tombol main mematikannya lagi,
            dan orang melihat slider yang tidak mau jalan. */
         setPlay(false);
+        modeJam(false);
         showFrame(parseInt(ev.target.value, 10));
       });
     }
@@ -3587,27 +3623,15 @@ async function init() {
     $("itcz-note-toggle")?.addEventListener("click", () => $("itcz-note").classList.toggle("open"));
     $("mjo-note-toggle")?.addEventListener("click", () => $("mjo-note").classList.toggle("open"));
 
-    // Pencarian kota/kabupaten
-    const sbox = $("search-box"), sin = $("search-input");
-    $("search-btn")?.addEventListener("click", () => {
-      if (sbox.classList.toggle("open")) { loadPlaces(); sin.focus(); }
-    });
-    sin?.addEventListener("input", (e) => renderSearch(e.target.value));
-    sin?.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") sbox.classList.remove("open");
-      if (e.key === "Enter") {
-        const f = $("search-results").querySelector(".search-item");
-        if (f) pickPlace(parseFloat(f.dataset.lat), parseFloat(f.dataset.lon), f.textContent);
-      }
-    });
-    $("search-results")?.addEventListener("click", (e) => {
-      const it = e.target.closest(".search-item");
-      if (it) pickPlace(parseFloat(it.dataset.lat), parseFloat(it.dataset.lon), it.textContent);
-    });
+    $("kini").hidden = !!catalog.arsip;
+    modeJam(true);
+    $("kini").addEventListener("click",()=>{setPlay(false);modeJam(true);showFrame(nearestNowIndex());});
     current = nearestNowIndex();       // mulai di frame terdekat "sekarang"
     await showFrame(current);
     restoreFromHash();                 // pulihkan layer/waktu/titik dari link dibagikan
     updateFreshness();
+    tulisWaktu(frames[current]);
+    if (MODEL_ID==="gfs") mulaiPembaruanGFS();
     await whenHeatmapReady();          // reveal setelah frame pertama tergambar
     hideSkeleton();
   } catch (err) {

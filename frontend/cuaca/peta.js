@@ -1,0 +1,400 @@
+const map = $('map'),
+  surface = $('base').getContext('2d'),
+  air = $('flow').getContext('2d')
+const sheet = document.createElement('canvas')
+sheet.width = nx
+sheet.height = ny
+const merc = (y) => Math.asinh(Math.tan(y * rad)) / rad,
+  inv = (y) => Math.atan(Math.sinh(y * rad)) / rad
+let lon = 118,
+  lat = -2,
+  z = 1,
+  w,
+  h,
+  k,
+  wind = null,
+  anim = !matchMedia('(prefers-reduced-motion: reduce)').matches
+const xpos = (x) => (x - lon) * k + w / 2,
+  ypos = (y) => (merc(lat) - merc(y)) * k + h / 2
+let cities = [],
+  boundaries = [],
+  islands = [],
+  lastMap = false
+const valueText = (v) => (v ? num(v[layers[layer][2]]) + [' km/jam', ' mm', '°C', '%', '%'][layer] : '')
+function field() {
+  const [title, unit, idx, key, breaks, colors] = layers[layer]
+  const rgb = colors.map((s) =>
+    s
+      .slice(1)
+      .match(/../g)
+      .map((n) => parseInt(n, 16)),
+  )
+  const o = offset(times[step])
+  document
+    .querySelectorAll('#layers button')
+    .forEach((el, i) => el.setAttribute('aria-pressed', i === layer))
+  $('scale').hidden = o < 0
+  lastMap = o >= 0
+  wind = null
+  if (!lastMap) return
+  $('scale').innerHTML =
+    (idx === 2 ? 'Kelembapan' : title) +
+    ' <span>· ' +
+    (layer === 1 ? 'mm / ' + interval() + ' jam' : unit) +
+    '</span><div class="strip" style="background:linear-gradient(90deg,' +
+    colors.join(',') +
+    ')"></div><div class="numbers">' +
+    breaks.map((v) => '<div>' + fmt(v, layer) + '</div>').join('') +
+    '</div>'
+  const ctx = sheet.getContext('2d'),
+    im = ctx.createImageData(nx, ny)
+  const stride = grid.meta.count * N,
+    arr = grid.values
+  wind = [
+    arr.subarray(o + stride * 3, o + stride * 3 + N),
+    arr.subarray(o + stride * 4, o + stride * 4 + N),
+  ]
+  for (let i = 0; i < N; i++) {
+    const v =
+      idx === 3
+        ? Math.hypot(wind[0][i], wind[1][i]) * 0.36
+        : arr[o + (idx === 6 ? 5 : idx) * stride + i] / 10
+    let j = 0
+    while (j < breaks.length - 2 && v > breaks[j + 1]) j++
+    const f = clamp((v - breaks[j]) / (breaks[j + 1] - breaks[j]), 0, 1)
+    const pos = ((ny - 1 - Math.floor(i / nx)) * nx + (i % nx)) * 4
+    for (let c = 0; c < 3; c++) im.data[pos + c] = rgb[j][c] + f * (rgb[j + 1][c] - rgb[j][c])
+    im.data[pos + 3] = 255
+  }
+  ctx.putImageData(im, 0, 0)
+}
+const tiles = new Map()
+let tileTimer
+function reliefTile(l, x, y) {
+  const id = [l, x, y].join('/')
+  if (tiles.has(id)) return tiles.get(id)
+  tiles.set(id, null)
+  const img = new Image()
+  img.crossOrigin = 'anonymous'
+  img.onload = () => {
+    if (!tiles.has(id)) return
+    try {
+      const c = document.createElement('canvas')
+      c.width = c.height = 256
+      const ctx = c.getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      const a = ctx.getImageData(0, 0, 256, 256),
+        out = ctx.createImageData(256, 256)
+      const alt = (i) => a.data[4 * i] * 256 + a.data[4 * i + 1] - 32768
+      for (let i = 0; i < 65536; i++) {
+        const v = alt(i),
+          diff = alt(i % 256 === 255 ? i : i + 1) - v + alt(i >= 65280 ? i : i + 256) - v
+        const shade = diff * Math.min(0.76, 0.26 * Math.pow(2, (l - 7) * 0.65)) * (v < 0 ? 0.17 : 1)
+        out.data[i * 4] = out.data[i * 4 + 1] = out.data[i * 4 + 2] = shade > 0 ? 255 : 0
+        out.data[i * 4 + 3] = Math.min(100, Math.abs(shade))
+      }
+      ctx.putImageData(out, 0, 0)
+      tiles.set(id, c)
+      clearTimeout(tileTimer)
+      tileTimer = setTimeout(terrain, 80)
+    } catch {
+      /* Jika CORS ditolak, gunakan batas lokal. */
+    }
+  }
+  img.src = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + id + '.png'
+  return null
+}
+function terrain() {
+  if (!k) return
+  const c = surface
+  c.fillStyle = '#327f9d'
+  c.fillRect(0, 0, w, h)
+  c.save()
+  c.beginPath()
+  c.rect(xpos(W), ypos(T), k * (E - W), ypos(S) - ypos(T))
+  c.clip()
+  if (lastMap) {
+    // Proyeksi grid lintang reguler ke Mercator per pita, dengan tepi setengah sel.
+    for (let j = 0; j < ny - 1; j += 4) {
+      const top = ypos(T - j / 4),
+        bottom = ypos(T - (j + 4) / 4)
+      c.drawImage(sheet, 0.5, j + 0.5, nx - 1, 4, xpos(W), top, k * (E - W), bottom - top + 0.6)
+    }
+  }
+  const l = clamp(Math.round(Math.log2((k * 360) / 256)), 5, 10),
+    side = 360 / 2 ** l,
+    px = k * side
+  const x0 = Math.floor((180 + lon - w / 2 / k) / side),
+    y0 = Math.floor((180 - merc(lat) - h / 2 / k) / side)
+  for (let x = x0; x <= x0 + Math.ceil(w / px); x++)
+    for (let y = y0; y <= y0 + Math.ceil(h / px); y++) {
+      const a = xpos(x * side - 180),
+        b = h / 2 + (merc(lat) - 180 + y * side) * k
+      if (a > w || b > h || a + px < xpos(W) || a > xpos(E) || b > ypos(S) || b + px < ypos(T)) continue
+      const tile = reliefTile(l, x, y)
+      if (tile) c.drawImage(tile, a, b, px + 0.5, px + 0.5)
+    }
+  while (tiles.size > 100) tiles.delete(tiles.keys().next().value)
+  c.translate(xpos(0), ypos(0))
+  c.scale(k, -k)
+  c.strokeStyle = '#052f53a6'
+  c.lineWidth = 1.1 / k
+  c.fillStyle = lastMap ? '#e3f9ff12' : '#62acac'
+  for (const p of islands) {
+    c.fill(p, 'evenodd')
+    c.stroke(p)
+  }
+  c.setLineDash([3 / k, 3 / k])
+  c.lineWidth = 0.85 / k
+  c.strokeStyle = '#04284199'
+  for (const p of boundaries) c.stroke(p)
+  c.restore()
+}
+function paint() {
+  if (!w || !h) return
+  k = Math.max(w / 56, Math.min(w / 51, h / 19)) * z
+  lon = clamp(lon, W + w / (2 * k), E - w / (2 * k))
+  const half = Math.min((merc(T) - merc(S)) / 2, h / (2 * k))
+  lat = inv(clamp(merc(lat), merc(S) + half, merc(T) - half))
+  terrain()
+  air.clearRect(0, 0, w, h)
+  const sx = xpos(selected.lon),
+    sy = ypos(selected.lat)
+  const avoid = [
+    [sx - 110, sy - 78, sx + 110, sy + 20],
+    [0, h - 95, 290, h],
+    [w - 250, h - 25, w, h],
+    [w - 74, 0, w, 245],
+    w < 650 ? [0, 0, w, 108] : [0, 0, 116, 355],
+    [0, 0, 420, 59],
+  ]
+  let html = ''
+  if (sx > 0 && sx < w && sy > 0 && sy < h) {
+    const y = sy < (w < 650 ? 167 : 110) ? sy + 70 : sy - 19
+    html =
+      '<div class="pin" style="left:' +
+      sx +
+      'px;top:' +
+      sy +
+      'px"></div><div class="tag ' +
+      (y > sy ? 'below' : '') +
+      '" style="left:' +
+      clamp(sx, w > 650 && sy < 460 ? 225 : 113, w - 113) +
+      'px;top:' +
+      y +
+      'px"><span>' +
+      esc(selected.name) +
+      '</span><b>' +
+      valueText(rows[step]) +
+      '</b></div>'
+  }
+  for (const [i, p] of cities.entries()) {
+    const u = xpos(p.lon),
+      v = ypos(p.lat) + 19,
+      d = Math.max(31, p.name.length * 4.4) + 6
+    if (
+      p.name === selected.name ||
+      u < d ||
+      u > w - d ||
+      v < 23 ||
+      v > h - 24 ||
+      avoid.some(([x1, y1, x2, y2]) => u + d > x1 && u - d < x2 && v + 24 > y1 && v - 24 < y2)
+    )
+      continue
+    avoid.push([u - d, v - 24, u + d, v + 24])
+    const val = fromGrid(p, times[step])
+    html +=
+      '<button class="city" data-p="' +
+      i +
+      '" style="left:' +
+      u +
+      'px;top:' +
+      v +
+      'px">' +
+      esc(p.name) +
+      '<span>' +
+      (val ? num(val[layers[layer][2]]) + ['', '', '°', '%', '%'][layer] : '') +
+      '</span></button>'
+  }
+  $('labels').innerHTML = html
+  $('plus').disabled = z >= 45
+  $('minus').disabled = z <= 1
+}
+function zoom(f, x = w / 2, y = h / 2) {
+  const next = clamp(z * f, 1, 45),
+    r = (1 - z / next) / k
+  lon += (x - w / 2) * r
+  lat = inv(merc(lat) - (y - h / 2) * r)
+  z = next
+  paint()
+}
+function focusMap(all = false) {
+  lat = all ? -2 : selected.lat
+  lon = all ? 118 : selected.lon
+  z = all ? 1 : Math.min(34, Math.max(7, Math.min(w / 4, h / 1.65) / (k / z)))
+  paint()
+}
+let dots = [],
+  prev = 0
+function resetDot(p) {
+  p.x = Math.random() * w
+  p.y = Math.random() * h
+  p.age = 15 + Math.random() * 55
+  return p
+}
+function resize() {
+  w = map.clientWidth
+  h = map.clientHeight
+  if (!w || !h) return
+  // Di layar sempit, buka wilayah pilihan agar pin dan ringkasan selaras.
+  // Tombol ID selalu mengembalikan tampilan seluruh kepulauan.
+  if (!k && (w < 650 || h > w * 0.57)) {
+    lon = selected.lon
+    lat = selected.lat
+    z = Math.min(34, Math.max(3.5, (h * 51) / (w * 24)))
+  }
+  const ratio = Math.min(2, window.devicePixelRatio)
+  for (const ctx of [surface, air]) {
+    ctx.canvas.width = w * ratio
+    ctx.canvas.height = h * ratio
+    ctx.scale(ratio, ratio)
+  }
+  dots = Array.from({ length: Math.round((w * h) / 570) }, () => resetDot({}))
+  paint()
+}
+function flow(now) {
+  requestAnimationFrame(flow)
+  if (!anim || !wind || now - prev < 32 || document.hidden) return
+  prev = now
+  air.globalCompositeOperation = 'destination-in'
+  air.fillStyle = 'rgba(0,0,0,.83)'
+  air.fillRect(0, 0, w, h)
+  air.globalCompositeOperation = 'source-over'
+  air.strokeStyle = layer === 0 ? '#ffffffa8' : '#ffffff59'
+  air.lineWidth = 1.2
+  air.beginPath()
+  for (const p of dots) {
+    if (--p.age < 0 || p.x < 0 || p.x >= w || p.y < 0 || p.y >= h) resetDot(p)
+    const x = (lon + (p.x - w / 2) / k - W) * 4,
+      y = (inv(merc(lat) - (p.y - h / 2) / k) - S) * 4
+    if (x < 0 || y < 0 || x >= nx - 1 || y >= ny - 1) continue
+    const a = x % 1,
+      b = y % 1,
+      n = Math.floor(y) * nx + Math.floor(x)
+    const at = (A) =>
+      (A[n] * (1 - a) + A[n + 1] * a) * (1 - b) + (A[n + nx] * (1 - a) + A[n + nx + 1] * a) * b
+    air.moveTo(p.x, p.y)
+    p.x += at(wind[0]) * 0.038
+    p.y -= at(wind[1]) * 0.038
+    air.lineTo(p.x, p.y)
+  }
+  air.stroke()
+}
+async function outlines() {
+  const paths = (obj) =>
+    obj.features.flatMap((f) => {
+      const g = f.geometry
+      return (g.type === 'Polygon' ? [g.coordinates] : g.coordinates)
+        .filter((poly) => poly[0].some(([x, y]) => x >= W && x <= E && y >= S && y <= T))
+        .map((poly) => {
+          const p = new Path2D()
+          for (const ring of poly) {
+            ring.forEach(([x, y], i) => (i ? p.lineTo(x, merc(y)) : p.moveTo(x, merc(y))))
+            p.closePath()
+          }
+          return p
+        })
+    })
+  await Promise.all(
+    ['world_countries', 'idn_provinces'].map(async (f, i) => {
+      const p = paths(await getJSON('data/' + f + '.geojson'))
+      if (i) boundaries = p
+      else islands = p
+      paint()
+    }),
+  )
+}
+function mapEvents() {
+  $('layers').innerHTML = layers
+    .map(
+      (a, i) =>
+        '<button data-index="' +
+        i +
+        '" title="' +
+        (i === 3 ? 'Kelembapan' : a[0]) +
+        '">' +
+        icon(a[3]) +
+        a[0] +
+        '</button>',
+    )
+    .join('')
+  $('layers').onclick = (e) => {
+    const el = e.target.closest('button')
+    if (el) {
+      layer = +el.dataset.index
+      field()
+      paint()
+    }
+  }
+  $('plus').onclick = () => zoom(1.4)
+  $('minus').onclick = () => zoom(1 / 1.4)
+  $('center').onclick = () => focusMap()
+  $('center').insertAdjacentHTML(
+    'afterend',
+    '<button id="national" title="Seluruh Indonesia" aria-label="Seluruh Indonesia">ID</button>',
+  )
+  $('national').onclick = () => focusMap(true)
+  $('anim').setAttribute('aria-pressed', anim)
+  $('anim').onclick = () => {
+    anim = !anim
+    $('anim').setAttribute('aria-pressed', anim)
+    air.clearRect(0, 0, w, h)
+  }
+  map.onwheel = (e) => {
+    e.preventDefault()
+    zoom(
+      Math.exp(-clamp(e.deltaY, -150, 150) * 0.0018),
+      e.clientX,
+      e.clientY - map.getBoundingClientRect().top,
+    )
+  }
+  map.onkeydown = (e) => {
+    if (e.key === '+' || e.key === '=') zoom(1.25)
+    if (e.key === '-') zoom(0.8)
+    if (e.key.startsWith('Arrow')) {
+      e.preventDefault()
+      lon += (((e.key === 'ArrowRight') - (e.key === 'ArrowLeft')) * 85) / k
+      lat += (((e.key === 'ArrowUp') - (e.key === 'ArrowDown')) * 85) / k
+      paint()
+    }
+  }
+  const pointers = new Map()
+  const dist = () => {
+    let [a, b] = pointers.values()
+    return Math.hypot(a.x - b.x, a.y - b.y)
+  }
+  map.onpointerdown = (e) => {
+    if (e.target.closest('button')) return
+    map.setPointerCapture(e.pointerId)
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  }
+  map.onpointermove = (e) => {
+    const p = pointers.get(e.pointerId)
+    if (!p) return
+    const d = pointers.size === 2 ? dist() : 0
+    if (!d) {
+      lon -= (e.clientX - p.x) / k
+      lat = inv(merc(lat) + (e.clientY - p.y) / k)
+    }
+    p.x = e.clientX
+    p.y = e.clientY
+    if (d) zoom(dist() / d)
+    else paint()
+  }
+  map.onpointerup = map.onpointercancel = (e) => pointers.delete(e.pointerId)
+  $('labels').onclick = (e) => {
+    const el = e.target.closest('button')
+    if (el) choose(cities[+el.dataset.p])
+  }
+  requestAnimationFrame(flow)
+}
