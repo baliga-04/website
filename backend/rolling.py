@@ -34,8 +34,8 @@ FIELD_SPECS = {
     'wind_v_component_10m':  dict(scale=10, lo=-180, hi=180),
     'cloud_cover':           dict(scale=10, lo=-1, hi=105, clip_min=0, clip_max=100),
     'pressure_msl':          dict(scale=10, lo=850, hi=1100),
-    'shortwave_radiation':   dict(scale=10, lo=-5, hi=1600, clip_min=0),
-    'cape':                  dict(scale=1,  lo=-5, hi=15000, clip_min=0),
+    'shortwave_radiation':   dict(scale=10, lo=-50, hi=1600, clip_min=0),
+    'cape':                  dict(scale=1,  lo=-500, hi=15000, clip_min=0),
     'convective_inhibition': dict(scale=1,  lo=-2000, hi=5000),
 }
 
