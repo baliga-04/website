@@ -12,7 +12,8 @@ T=1797379200
 def example(key,now):
     times=r.window(now,r.STEPS[key])
     data=np.zeros((len(times),r.NY,r.NX),dtype='f4')
-    return now,times,[data]*6,now+10*r.DAY
+    arrays=[data if f!='pressure_msl' else np.full((len(times),r.NY,r.NX),1010.0,dtype='f4') for f in r.model_fields(key)]
+    return now,times,arrays,now+10*r.DAY
 
 
 class RollingTest(unittest.TestCase):
@@ -69,10 +70,11 @@ class RollingTest(unittest.TestCase):
     def test_rain(self):
         meta=dict(last_run_initialisation_time=T,temporal_resolution_seconds=3600,data_end_time=T+10*r.DAY)
         def read(k,m,n,times):
-            return np.ones((len(times),1,1),dtype='f4')
+            return np.full((len(times),1,1),1010.0 if n=='pressure_msl' else 1.0,dtype='f4')
         with patch.object(r,'metadata',return_value=meta),patch.object(r,'variable',side_effect=read),patch.object(r,'NY',1),patch.object(r,'NX',1):
             _,_,v,_=r.collect('gfs',T)
             self.assertTrue(np.all(v[1]==3))
+            self.assertEqual(len(v), len(r.model_fields('gfs')))
 
     def test_short_ifs_cycle_with_valid_rolling_data(self):
         # Kasus 16 Desember, IFS 06 UTC berhenti lebih awal dari arsip bergulir.
@@ -83,19 +85,20 @@ class RollingTest(unittest.TestCase):
         def read(k,m,n,times):
             self.assertEqual(k,'ifs')
             self.assertEqual(times[-1]-m['data_end_time'],30*r.HOUR)
-            return np.ones((len(times),1,1),dtype='f4')
+            return np.full((len(times),1,1),1010.0 if n=='pressure_msl' else 1.0,dtype='f4')
         with tempfile.TemporaryDirectory() as folder, patch.object(r,'metadata',return_value=meta), \
              patch.object(r,'variable',side_effect=read), patch.object(r,'NY',1), patch.object(r,'NX',1):
             detail = r.pack('ifs',now,Path(folder))
             self.assertEqual(detail['cycleEnd'],meta['data_end_time'])
             self.assertEqual(detail['count'],len(r.window(now,3)))
+            self.assertEqual(detail['fields'],r.model_fields('ifs'))
             self.assertTrue((Path(folder)/detail['file']).exists())
 
     def test_short_cycle_with_missing_last_value(self):
         meta = dict(last_run_initialisation_time=T,
                     temporal_resolution_seconds=10800,data_end_time=T+6*r.DAY)
         def read(k,m,n,times):
-            values = np.ones((len(times),1,1),dtype='f4')
+            values = np.full((len(times),1,1),1010.0 if n=='pressure_msl' else 1.0,dtype='f4')
             if n == 'precipitation':
                 values[-1,0,0] = np.nan
             return values

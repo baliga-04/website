@@ -20,9 +20,25 @@ let cities = [],
   boundaries = [],
   islands = [],
   lastMap = false
-const valueText = (v) => (v ? num(v[layers[layer][2]]) + [' km/jam', ' mm', '°C', '%', '%'][layer] : '')
+const layerUnits = [' km/jam', ' mm', '°C', '%', '%', ' hPa', ' W/m²', ' J/kg', ' J/kg']
+const cityUnits = ['', '', '°', '%', '%', '', '', '', '']
+const valueText = (v) => {
+  const val = v?.[layers[layer][2]]
+  return Number.isFinite(val) ? num(val) + layerUnits[layer] : '–'
+}
+function hasLayer(i) {
+  const name = layers[i][6]
+  if (!grid || grid.key !== model) return true
+  if (name === 'wind') return fieldIndex('wind_u_component_10m') >= 0 && fieldIndex('wind_v_component_10m') >= 0
+  return fieldIndex(name) >= 0
+}
 function field() {
-  const [title, unit, idx, key, breaks, colors] = layers[layer]
+  if (grid && grid.key === model && !hasLayer(layer)) {
+    const prevTitle = layers[layer][0]
+    layer = 0
+    toast(prevTitle + ' tidak tersedia di ' + MODELS[model] + ', dialihkan ke Angin.')
+  }
+  const [title, unit, idx, key, breaks, colors, fieldName] = layers[layer]
   const rgb = colors.map((s) =>
     s
       .slice(1)
@@ -30,9 +46,11 @@ function field() {
       .map((n) => parseInt(n, 16)),
   )
   const o = offset(times[step])
-  document
-    .querySelectorAll('#layers button')
-    .forEach((el, i) => el.setAttribute('aria-pressed', i === layer))
+  document.querySelectorAll('#layers button').forEach((el, i) => {
+    const ok = hasLayer(i)
+    el.disabled = !ok
+    el.setAttribute('aria-pressed', i === layer)
+  })
   $('scale').hidden = o < 0
   lastMap = o >= 0
   wind = null
@@ -50,15 +68,13 @@ function field() {
     im = ctx.createImageData(nx, ny)
   const stride = grid.meta.count * N,
     arr = grid.values
-  wind = [
-    arr.subarray(o + stride * 3, o + stride * 3 + N),
-    arr.subarray(o + stride * 4, o + stride * 4 + N),
-  ]
+  const uIdx = fieldIndex('wind_u_component_10m'),
+    vIdx = fieldIndex('wind_v_component_10m')
+  wind = [arr.subarray(o + stride * uIdx, o + stride * uIdx + N), arr.subarray(o + stride * vIdx, o + stride * vIdx + N)]
+  const fIdx = fieldName === 'wind' ? -1 : fieldIndex(fieldName)
+  const scale = FIELD_SCALE[fieldName] || 10
   for (let i = 0; i < N; i++) {
-    const v =
-      idx === 3
-        ? Math.hypot(wind[0][i], wind[1][i]) * 0.36
-        : arr[o + (idx === 6 ? 5 : idx) * stride + i] / 10
+    const v = fieldName === 'wind' ? Math.hypot(wind[0][i], wind[1][i]) * 0.36 : arr[o + fIdx * stride + i] / scale
     let j = 0
     while (j < breaks.length - 2 && v > breaks[j + 1]) j++
     const f = clamp((v - breaks[j]) / (breaks[j + 1] - breaks[j]), 0, 1)
@@ -203,6 +219,7 @@ function paint() {
       continue
     avoid.push([u - d, v - 24, u + d, v + 24])
     const val = fromGrid(p, times[step])
+    const cellVal = val?.[layers[layer][2]]
     html +=
       '<button class="city" data-p="' +
       i +
@@ -213,7 +230,7 @@ function paint() {
       'px">' +
       esc(p.name) +
       '<span>' +
-      (val ? num(val[layers[layer][2]]) + ['', '', '°', '%', '%'][layer] : '') +
+      (Number.isFinite(cellVal) ? num(cellVal) + cityUnits[layer] : '–') +
       '</span></button>'
   }
   $('labels').innerHTML = html
@@ -330,7 +347,7 @@ function mapEvents() {
     .join('')
   $('layers').onclick = (e) => {
     const el = e.target.closest('button')
-    if (el) {
+    if (el && !el.disabled) {
       layer = +el.dataset.index
       field()
       paint()

@@ -1413,3 +1413,38 @@ canvas {
     -webkit-line-clamp: 1;
   }
 }
+
+/* Penyesuaian daftar layer (9 parameter) & status tidak tersedia per model */
+#layers {
+  max-height: calc(100% - 40px);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+#layers::-webkit-scrollbar {
+  display: none;
+}
+#layers button {
+  height: 50px;
+  flex: 0 0 auto;
+}
+#layers button:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+#layers button:disabled:hover {
+  background: transparent;
+}
+@media (max-width: 650px) {
+  #layers {
+    overflow-x: auto;
+    overflow-y: hidden;
+    justify-content: flex-start;
+    gap: 2px;
+  }
+  #layers button {
+    width: auto;
+    min-width: 66px;
+    padding: 0 8px;
+    height: 44px;
+  }
+}

@@ -9,6 +9,13 @@ from urllib3.util.retry import Retry
 
 ROOT = 'https://openmeteo.s3.us-west-2.amazonaws.com/data/'
 DOMAINS = {'gfs':'ncep_gfs013','ifs':'ecmwf_ifs025','aifs':'ecmwf_aifs025_single'}
+ALT_DOMAINS = {
+    'gfs': {
+        'cape': 'ncep_gfs025',
+        'convective_inhibition': 'ncep_gfs025',
+        'pressure_msl': 'ncep_gfs025',
+    }
+}
 WEST, SOUTH, EAST, NORTH = 90, -16, 146, 12
 NX, NY = 1+4*(EAST-WEST), 1+4*(NORTH-SOUTH)
 
@@ -91,12 +98,13 @@ def variable(key, meta, var, times):
     length = meta['chunk_time_length']
     if np.any(times%step):
         raise ValueError('Langkah waktu tidak sejajar')
+    domain = ALT_DOMAINS.get(key, {}).get(var, DOMAINS[key])
     indices = times//step
     chunks = indices//length
     out = np.empty((len(times),NY,NX),dtype='f4')
     with session() as client:
         for n in np.unique(chunks):
-            url = f'{ROOT}{DOMAINS[key]}/{var}/chunk_{n}.om'
+            url = f'{ROOT}{domain}/{var}/chunk_{n}.om'
             for attempt in range(3):
                 try:
                     fs = Ranges(url,client)

@@ -15,6 +15,10 @@ const paths = {
   rain: 'M5 14a4 4 0 0 1 1-8 6 6 0 0 1 11.5 1.5A3.6 3.6 0 0 1 19 14M9 13l-2 5m7-5-3 8m7-5-2 5',
   rh: 'M12 2C8 7 4.5 10 4.5 14.5a7.5 7.5 0 0 0 15 0C19.5 10 16 7 12 2ZM9 17l6-6m-5.5.5h.01m5 5h.01',
   cloud: 'M6 18a4 4 0 1 1 .2-8A6 6 0 0 1 18 10a4 4 0 0 1 0 8Z',
+  cape: 'M13 2L4 14h7l-1 8 9-12h-7l1-8Z',
+  cin: 'M12 3l8 3.5v5.5c0 4.5-3.4 8.3-8 9.5-4.6-1.2-8-5-8-9.5V6.5L12 3Zm-3 9h6',
+  mslp: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-9l4-4M12 12h.01',
+  radiation: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0-13v2m0 14v2M3 12h2m14 0h2m-2.6-6.4-1.4 1.4M7 17l-1.4 1.4m12.8 0L17 17M7 7 5.6 5.6',
   motion: 'M2 14q5-8 10-3t10-3M2 19q5-8 10-3t10-3M2 9q5-8 10-3t10-3',
 }
 const icon = (k) =>
@@ -22,6 +26,7 @@ const icon = (k) =>
   paths[k] +
   '"/></svg>'
 document.querySelectorAll('[data-icon]').forEach((e) => (e.innerHTML = icon(e.dataset.icon)))
+const FIELD_SCALE = { cape: 1, convective_inhibition: 1 }
 const layers = [
   [
     'Angin',
@@ -30,6 +35,7 @@ const layers = [
     'wind',
     [0, 4, 8, 12, 18, 25, 35],
     ['#383b96', '#2a5cb1', '#168dc2', '#17b5b4', '#43ca91', '#e7cf4b', '#f2774e'],
+    'wind',
   ],
   [
     'Hujan',
@@ -38,6 +44,7 @@ const layers = [
     'rain',
     [0, 0.2, 0.5, 1, 2, 5, 10],
     ['#4e6b87', '#396fc4', '#2095ea', '#0dbecb', '#2fc18c', '#ffba46', '#f24b65'],
+    'precipitation',
   ],
   [
     'Suhu',
@@ -46,6 +53,7 @@ const layers = [
     'temp',
     [16, 20, 24, 26, 28, 30, 34],
     ['#6249af', '#4068bc', '#14a1c5', '#199e95', '#73b969', '#f0ae42', '#ed5c50'],
+    'temperature_2m',
   ],
   [
     'RH',
@@ -54,6 +62,7 @@ const layers = [
     'rh',
     [40, 50, 60, 70, 80, 90, 100],
     ['#bc753c', '#dfae64', '#95bf7d', '#31b19b', '#0f8ab0', '#355db3', '#473d93'],
+    'relative_humidity_2m',
   ],
   [
     'Awan',
@@ -62,6 +71,43 @@ const layers = [
     'cloud',
     [0, 20, 40, 60, 80, 100],
     ['#135594', '#266dad', '#4e84ac', '#6996b6', '#95b2c6', '#c8d9e3'],
+    'cloud_cover',
+  ],
+  [
+    'MSLP',
+    'hPa',
+    7,
+    'mslp',
+    [1000, 1004, 1008, 1010, 1012, 1016, 1020],
+    ['#5f3ea8', '#3366c2', '#1fa0c9', '#3bb88d', '#b8cc52', '#efa13b', '#d9483b'],
+    'pressure_msl',
+  ],
+  [
+    'Radiasi',
+    'W/m²',
+    8,
+    'radiation',
+    [0, 100, 250, 450, 650, 850, 1050],
+    ['#243554', '#395a8a', '#2f8ab8', '#5ec289', '#e6cb45', '#f58833', '#eb4034'],
+    'shortwave_radiation',
+  ],
+  [
+    'CAPE',
+    'J/kg',
+    9,
+    'cape',
+    [0, 300, 600, 1000, 1500, 2500, 3500],
+    ['#3c4e6b', '#2b7bb9', '#25b39c', '#8ccf5b', '#f4c63d', '#f07138', '#c92a42'],
+    'cape',
+  ],
+  [
+    'CIN',
+    'J/kg',
+    10,
+    'cin',
+    [0, 10, 25, 50, 100, 200, 400],
+    ['#2389b8', '#3fb4a5', '#88c973', '#e7cb53', '#eb8d44', '#c94c4c', '#7b326e'],
+    'convective_inhibition',
   ],
 ]
 const num = (v) => (Number.isFinite(v) ? v.toLocaleString('id-ID', { maximumFractionDigits: 1 }) : '–')
@@ -182,7 +228,7 @@ async function catalog() {
     try {
       const info = await getJSON(base + 'index.json', 15000)
       if (
-        info.version !== 1 ||
+        info.version !== 2 ||
         info.width !== nx ||
         info.height !== ny ||
         String(info.bounds) !== '90,-16,146,12' ||
@@ -199,6 +245,8 @@ async function catalog() {
           c.count < 60 ||
           c.count > 128 ||
           c.step !== interval(m) ||
+          !Array.isArray(c.fields) ||
+          c.fields.length < 6 ||
           !new RegExp('^' + m + '-[a-f0-9]{16}[.]bin$').test(c.file)
         )
           throw Error('Model tidak lengkap')
@@ -224,7 +272,7 @@ async function fetchGrid(m, meta, base) {
   const buf = await new Response(
     new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
   ).arrayBuffer()
-  if (buf.byteLength !== meta.count * N * 12) throw Error('Ukuran grid tidak cocok')
+  if (buf.byteLength !== meta.count * N * meta.fields.length * 2) throw Error('Ukuran grid tidak cocok')
   return { key: m, meta, values: new Int16Array(buf) }
 }
 function offset(t) {
@@ -232,22 +280,33 @@ function offset(t) {
   const i = (t - grid.meta.first * 1000) / (H * grid.meta.step)
   return Number.isInteger(i) && i >= 0 && i < grid.meta.count ? i * N : -1
 }
+function fieldIndex(name) {
+  return grid?.meta.fields ? grid.meta.fields.indexOf(name) : -1
+}
 function fromGrid(p, t) {
   const o = offset(t)
   if (o < 0) return null
   const i =
     o + clamp(Math.round((p.lat - S) * 4), 0, ny - 1) * nx + clamp(Math.round((p.lon - W) * 4), 0, nx - 1)
-  const at = (n) => grid.values[i + n * N * grid.meta.count] / 10
-  const u = at(3),
-    v = at(4)
+  const stride = N * grid.meta.count
+  const at = (name) => {
+    const k = fieldIndex(name)
+    return k < 0 ? null : grid.values[i + k * stride] / (FIELD_SCALE[name] || 10)
+  }
+  const u = at('wind_u_component_10m'),
+    v = at('wind_v_component_10m')
   return [
-    at(0),
-    at(1),
-    at(2),
-    Math.hypot(u, v) * 3.6,
-    (Math.atan2(-u, -v) / rad + 360) % 360,
+    at('temperature_2m'),
+    at('precipitation'),
+    at('relative_humidity_2m'),
+    u == null || v == null ? null : Math.hypot(u, v) * 3.6,
+    u == null || v == null ? null : (Math.atan2(-u, -v) / rad + 360) % 360,
     null,
-    at(5),
+    at('cloud_cover'),
+    at('pressure_msl'),
+    at('shortwave_radiation'),
+    at('cape'),
+    at('convective_inhibition'),
   ]
 }
 function period() {
@@ -264,6 +323,10 @@ const pointFields = [
   'wind_direction_10m',
   'weather_code',
   'cloud_cover',
+  'pressure_msl',
+  'shortwave_radiation',
+  'cape',
+  'convective_inhibition',
 ]
 async function atPoint(p) {
   const key = p.lat + ',' + p.lon
@@ -290,8 +353,8 @@ function sample(m, t, span = interval(m)) {
   const i = point.idx.get(t)
   if (i === undefined || i < span - 1) return null
   const fields = pointFields.map((k) => point.h[k + '_' + SOURCE[m]])
-  if (!fields.every((a) => a && Number.isFinite(a[i]))) return null
-  const result = fields.map((a) => a[i])
+  if (![0, 1, 2, 3, 4, 6].every((idx) => fields[idx] && Number.isFinite(fields[idx][i]))) return null
+  const result = fields.map((a) => (a && Number.isFinite(a[i]) ? a[i] : null))
   const rain = fields[1].slice(i - span + 1, i + 1)
   if (!rain.every(Number.isFinite)) return null
   result[1] = rain.reduce((a, b) => a + b, 0)
