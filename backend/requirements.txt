@@ -1,6 +1,0 @@
-requests
-numpy
-pillow
-xarray
-cfgrib
-eccodes

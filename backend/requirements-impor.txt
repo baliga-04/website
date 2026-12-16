@@ -1,4 +1,0 @@
--r requirements.txt
-scipy
-h5py
-h5netcdf
