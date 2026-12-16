@@ -12,7 +12,7 @@ T=1797379200
 def example(key,now):
     times=r.window(now,r.STEPS[key])
     data=np.zeros((len(times),r.NY,r.NX),dtype='f4')
-    return now,times,[data]*6
+    return now,times,[data]*6,now+10*r.DAY
 
 
 class RollingTest(unittest.TestCase):
@@ -38,8 +38,8 @@ class RollingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as p:
             site=Path(p)/'public'
             def fail(key,now):
-                cycle,times,arrays=example(key,now)
-                return cycle,times[:-1],arrays
+                cycle,times,arrays,end=example(key,now)
+                return cycle,times[:-1],arrays,end
             with self.assertRaises(ValueError):
                 r.build(site,T,fail)
             self.assertFalse(site.exists())
@@ -48,9 +48,9 @@ class RollingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as p:
             site=Path(p)/'public'
             def bad(key,now):
-                cycle,times,arrays=example(key,now)
+                cycle,times,arrays,end=example(key,now)
                 arrays[0][0,0,0]=np.nan
-                return cycle,times,arrays
+                return cycle,times,arrays,end
             with self.assertRaises(ValueError):
                 r.build(site,T,bad)
             self.assertFalse(site.exists())
@@ -71,5 +71,43 @@ class RollingTest(unittest.TestCase):
         def read(k,m,n,times):
             return np.ones((len(times),1,1),dtype='f4')
         with patch.object(r,'metadata',return_value=meta),patch.object(r,'variable',side_effect=read),patch.object(r,'NY',1),patch.object(r,'NX',1):
-            _,_,v=r.collect('gfs',T)
+            _,_,v,_=r.collect('gfs',T)
             self.assertTrue(np.all(v[1]==3))
+
+    def test_short_ifs_cycle_with_valid_rolling_data(self):
+        # Kasus 16 Desember, IFS 06 UTC berhenti lebih awal dari arsip bergulir.
+        now = T + 13*r.HOUR
+        meta = dict(last_run_initialisation_time=T+6*r.HOUR,
+                    temporal_resolution_seconds=10800,
+                    data_end_time=T+6*r.DAY+9*r.HOUR)
+        def read(k,m,n,times):
+            self.assertEqual(k,'ifs')
+            self.assertEqual(times[-1]-m['data_end_time'],30*r.HOUR)
+            return np.ones((len(times),1,1),dtype='f4')
+        with tempfile.TemporaryDirectory() as folder, patch.object(r,'metadata',return_value=meta), \
+             patch.object(r,'variable',side_effect=read), patch.object(r,'NY',1), patch.object(r,'NX',1):
+            detail = r.pack('ifs',now,Path(folder))
+            self.assertEqual(detail['cycleEnd'],meta['data_end_time'])
+            self.assertEqual(detail['count'],len(r.window(now,3)))
+            self.assertTrue((Path(folder)/detail['file']).exists())
+
+    def test_short_cycle_with_missing_last_value(self):
+        meta = dict(last_run_initialisation_time=T,
+                    temporal_resolution_seconds=10800,data_end_time=T+6*r.DAY)
+        def read(k,m,n,times):
+            values = np.ones((len(times),1,1),dtype='f4')
+            if n == 'precipitation':
+                values[-1,0,0] = np.nan
+            return values
+        with tempfile.TemporaryDirectory() as folder, patch.object(r,'metadata',return_value=meta), \
+             patch.object(r,'variable',side_effect=read), patch.object(r,'NY',1), patch.object(r,'NX',1):
+            with self.assertRaisesRegex(ValueError,'ifs precipitation'):
+                r.pack('ifs',T,Path(folder))
+            self.assertFalse(list(Path(folder).glob('*.bin')))
+
+    def test_expired_forecast(self):
+        meta = dict(last_run_initialisation_time=T,data_end_time=T)
+        with patch.object(r,'metadata',return_value=meta), patch.object(r,'variable') as get:
+            with self.assertRaisesRegex(ValueError,'cakupan prakiraan'):
+                r.collect('ifs',T)
+            get.assert_not_called()

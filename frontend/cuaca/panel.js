@@ -103,12 +103,13 @@ function show(s) {
   field()
   paint()
   const meta = grid?.meta
+  const extended = meta && t >= meta.cycleEnd * 1000
   const stale = meta && now - meta.run * 1000 > 24 * H
   $('status').textContent =
     state +
     ' · ' +
     (lastMap
-      ? (stale ? 'Siklus lama · ' : '') + MODELS[model] + ' · ' + interval() + ' jam'
+      ? (stale ? 'Siklus lama · ' : extended ? 'Lintas siklus · ' : '') + MODELS[model] + ' · ' + interval() + ' jam'
       : 'Peta dasar saja')
   $('credits').textContent = (lastMap ? MODELS[model] + ' via Open-Meteo · ' : '') + '© Mapzen'
   $('status').title = meta ? 'Siklus terbaru ' + stamp(meta.run * 1000) : 'Grid belum tersedia'
@@ -135,7 +136,11 @@ function info() {
       stamp(meta.run * 1000) +
       '. Paket peta dibuat ' +
       stamp(indexData.built * 1000) +
-      '.'
+      '.' +
+      (meta.cycleEnd && meta.cycleEnd * 1000 <= times.at(-1)
+        ? ' Mulai ' + stamp(meta.cycleEnd * 1000) +
+          ', peta dapat memakai prakiraan dari siklus sebelumnya untuk model yang sama. Label Lintas siklus menandai rentang ini.'
+        : '')
     : 'Grid belum tersedia. Saat uji lokal, grid akan terbaca setelah versi ini terbit di GitHub Pages. Jika sudah terbit, periksa koneksi dan coba lagi.'
   $('dialog-body').innerHTML =
     '<h2>Peta Cuaca Indonesia</h2><p>' +

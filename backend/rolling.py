@@ -36,8 +36,14 @@ def collect(key, now):
         raise ValueError(f'Siklus {key} terlalu lama atau jam tidak sesuai')
     step = STEPS[key]
     times = window(now,step)
-    if m['data_end_time']<int(times[-1]):
-        raise ValueError('Prakiraan belum lengkap')
+    # data_end_time menjelaskan cakupan siklus terbaru. Berkas OM bergulir
+    # juga bisa berisi jam prakiraan dari siklus sebelumnya untuk model ini.
+    end = int(m['data_end_time'])
+    if end <= now:
+        raise ValueError(f'{key} tidak memiliki cakupan prakiraan terkini')
+    if end <= int(times[-1]):
+        print(key, 'siklus pendek, periksa data aktual mulai',
+              datetime.fromtimestamp(end, timezone.utc), flush=True)
     seconds = m['temporal_resolution_seconds']
     if seconds != {'gfs':3600,'ifs':10800,'aifs':21600}[key]:
         raise ValueError('Interval data berubah')
@@ -59,11 +65,11 @@ def collect(key, now):
         arrays[5:] = [100*(1-(1-a/100)*(1-b/100)*(1-c/100))]
     if metadata(key)['last_run_initialisation_time']!=cycle:
         raise RuntimeError('Siklus berubah saat dibaca, ulangi')
-    return cycle, times, arrays
+    return cycle, times, arrays, end
 
 
 def pack(key, now, folder, read=collect):
-    cycle,times,arrays = read(key,now)
+    cycle,times,arrays,end = read(key,now)
     step = STEPS[key]
     if not np.array_equal(times,window(now,step)) or len(arrays)!=6:
         raise ValueError('Rentang waktu atau parameter tidak lengkap')
@@ -72,8 +78,13 @@ def pack(key, now, folder, read=collect):
     zipped = folder/(key+'.tmp')
     with gzip.open(zipped,'wb',compresslevel=3) as f:
         for i,(a,(lo,hi)) in enumerate(zip(arrays,limits)):
-            if a.shape!=(len(times),NY,NX) or not np.isfinite(a).all() or a.min()<lo or a.max()>hi:
-                raise ValueError(f'{key} parameter {i} hilang/di luar batas, publikasi dibatalkan')
+            field = (FIELDS + ['cloud_cover'])[i]
+            if a.shape != (len(times), NY, NX):
+                raise ValueError(f'{key} {field} dimensi grid tidak lengkap')
+            invalid = (~np.isfinite(a) | (a < lo) | (a > hi)).any(axis=(1, 2))
+            if invalid.any():
+                bad = datetime.fromtimestamp(int(times[invalid.argmax()]), timezone.utc)
+                raise ValueError(f'{key} {field} hilang/di luar batas pada {bad}, publikasi dibatalkan')
             if i in (2,5):
                 a = a.clip(0,100)
             if i==1:
@@ -83,7 +94,7 @@ def pack(key, now, folder, read=collect):
     name = f'{key}-{digest[:16]}.bin'
     zipped.rename(folder/name)
     print(name,flush=True)
-    return dict(file=name,sha256=digest,run=int(cycle),first=int(times[0]),step=step,count=len(times))
+    return dict(file=name,sha256=digest,run=int(cycle),cycleEnd=int(end),first=int(times[0]),step=step,count=len(times))
 
 
 def build(output, now, read=collect):
