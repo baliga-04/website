@@ -4,6 +4,10 @@ const map = $('map'),
 const sheet = document.createElement('canvas')
 sheet.width = nx
 sheet.height = ny
+const probe = document.createElement('div')
+probe.id = 'probe'
+probe.hidden = true
+map.appendChild(probe)
 const merc = (y) => Math.asinh(Math.tan(y * rad)) / rad,
   inv = (y) => Math.atan(Math.sinh(y * rad)) / rad
 let lon = 118,
@@ -16,12 +20,16 @@ let lon = 118,
   anim = !matchMedia('(prefers-reduced-motion: reduce)').matches
 const xpos = (x) => (x - lon) * k + w / 2,
   ypos = (y) => (merc(lat) - merc(y)) * k + h / 2
+const toLon = (x) => lon + (x - w / 2) / k,
+  toLat = (y) => inv(merc(lat) - (y - h / 2) / k)
 let cities = [],
   boundaries = [],
   islands = [],
   lastMap = false
 const layerUnits = [' km/jam', ' mm', '°C', '%', '%', ' hPa', ' W/m²', ' J/kg', ' J/kg']
 const cityUnits = ['', '', '°', '%', '%', '', '', '', '']
+const compass = ['U', 'TL', 'T', 'TG', 'S', 'BD', 'B', 'BL']
+const dirText = (deg) => compass[Math.round(((deg % 360) + 360) % 360 / 45) % 8]
 const valueText = (v) => {
   const val = v?.[layers[layer][2]]
   return Number.isFinite(val) ? num(val) + layerUnits[layer] : '–'
@@ -31,6 +39,93 @@ function hasLayer(i) {
   if (!grid || grid.key !== model) return true
   if (name === 'wind') return fieldIndex('wind_u_component_10m') >= 0 && fieldIndex('wind_v_component_10m') >= 0
   return fieldIndex(name) >= 0
+}
+function interpAt(qLat, qLon) {
+  const o = offset(times[step])
+  if (o < 0) return null
+  const gx = (qLon - W) * 4,
+    gy = (qLat - S) * 4
+  if (gx < 0 || gy < 0 || gx > nx - 1 || gy > ny - 1) return null
+  const x0 = Math.min(nx - 2, Math.floor(gx)),
+    y0 = Math.min(ny - 2, Math.floor(gy)),
+    fx = gx - x0,
+    fy = gy - y0
+  const stride = grid.meta.count * N,
+    arr = grid.values,
+    n00 = o + y0 * nx + x0
+  const bilerp = (fIdx, scale) => {
+    const base = fIdx * stride + n00
+    const v00 = arr[base],
+      v10 = arr[base + 1],
+      v01 = arr[base + nx],
+      v11 = arr[base + nx + 1]
+    return ((v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy) / scale
+  }
+  const fieldName = layers[layer][6]
+  if (fieldName === 'wind') {
+    const uIdx = fieldIndex('wind_u_component_10m'),
+      vIdx = fieldIndex('wind_v_component_10m')
+    if (uIdx < 0 || vIdx < 0) return null
+    const u = bilerp(uIdx, 10),
+      v = bilerp(vIdx, 10)
+    return {
+      val: Math.hypot(u, v) * 3.6,
+      dir: (Math.atan2(-u, -v) / rad + 360) % 360,
+    }
+  }
+  const fIdx = fieldIndex(fieldName)
+  if (fIdx < 0) return null
+  return { val: bilerp(fIdx, FIELD_SCALE[fieldName] || 10) }
+}
+function showProbe(cx, cy) {
+  if (!lastMap || !w || !h) return (probe.hidden = true)
+  const pLat = toLat(cy),
+    pLon = toLon(cx)
+  const res = interpAt(pLat, pLon)
+  if (!res || !Number.isFinite(res.val)) return (probe.hidden = true)
+  const extra = res.dir != null ? ' · ' + dirText(res.dir) : ''
+  probe.innerHTML =
+    '<strong>' +
+    num(res.val) +
+    layerUnits[layer] +
+    extra +
+    '</strong><small>' +
+    pLat.toFixed(2).replace('.', ',') +
+    '°, ' +
+    pLon.toFixed(2).replace('.', ',') +
+    '°</small>'
+  probe.hidden = false
+  const left = cx + 14 + probe.offsetWidth > w ? cx - probe.offsetWidth - 12 : cx + 14
+  const top = cy - probe.offsetHeight - 10 < 8 ? cy + 16 : cy - probe.offsetHeight - 10
+  probe.style.left = clamp(left, 8, Math.max(8, w - probe.offsetWidth - 8)) + 'px'
+  probe.style.top = clamp(top, 8, Math.max(8, h - probe.offsetHeight - 8)) + 'px'
+}
+function pickPoint(cx, cy) {
+  const pLat = clamp(toLat(cy), S, T),
+    pLon = clamp(toLon(cx), W, E)
+  let nearestCity = null,
+    bestDist = Infinity
+  for (const c of cities) {
+    const d = Math.hypot(c.lat - pLat, c.lon - pLon)
+    if (d < bestDist) {
+      bestDist = d
+      nearestCity = c
+    }
+  }
+  const zoneOffset = pLon < 115 ? 7 : pLon < 128 ? 8 : 9
+  const coordText = pLat.toFixed(2).replace('.', ',') + '°, ' + pLon.toFixed(2).replace('.', ',') + '°'
+  const near = nearestCity && bestDist < 1.2
+  choose(
+    {
+      name: near ? 'Sekitar ' + nearestCity.name : 'Titik Peta',
+      path: coordText,
+      lat: +pLat.toFixed(3),
+      lon: +pLon.toFixed(3),
+      code: '',
+      offset: near ? nearestCity.offset : zoneOffset,
+    },
+    false,
+  )
 }
 function field() {
   if (grid && grid.key === model && !hasLayer(layer)) {
@@ -177,7 +272,6 @@ function paint() {
   const sx = xpos(selected.lon),
     sy = ypos(selected.lat)
   const avoid = [
-    [sx - 110, sy - 78, sx + 110, sy + 20],
     [0, h - 95, 290, h],
     [w - 250, h - 25, w, h],
     [w - 74, 0, w, 245],
@@ -185,8 +279,11 @@ function paint() {
     [0, 0, 420, 59],
   ]
   let html = ''
-  if (sx > 0 && sx < w && sy > 0 && sy < h) {
+  if (pinned && sx > 0 && sx < w && sy > 0 && sy < h) {
     const y = sy < (w < 650 ? 167 : 110) ? sy + 70 : sy - 19
+    const tagHalf = Math.max(115, selected.name.length * 4.6 + 68)
+    const tx = clamp(sx, w > 650 && sy < 460 ? 225 : tagHalf, w - tagHalf)
+    avoid.unshift([tx - tagHalf - 10, y - 48, tx + tagHalf + 10, y + 26])
     html =
       '<div class="pin" style="left:' +
       sx +
@@ -195,7 +292,7 @@ function paint() {
       'px"></div><div class="tag ' +
       (y > sy ? 'below' : '') +
       '" style="left:' +
-      clamp(sx, w > 650 && sy < 460 ? 225 : 113, w - 113) +
+      tx +
       'px;top:' +
       y +
       'px"><span>' +
@@ -209,7 +306,7 @@ function paint() {
       v = ypos(p.lat) + 19,
       d = Math.max(31, p.name.length * 4.4) + 6
     if (
-      p.name === selected.name ||
+      (pinned && p.name === selected.name) ||
       u < d ||
       u > w - d ||
       v < 23 ||
@@ -263,13 +360,6 @@ function resize() {
   w = map.clientWidth
   h = map.clientHeight
   if (!w || !h) return
-  // Di layar sempit, buka wilayah pilihan agar pin dan ringkasan selaras.
-  // Tombol ID selalu mengembalikan tampilan seluruh kepulauan.
-  if (!k && (w < 650 || h > w * 0.57)) {
-    lon = selected.lon
-    lat = selected.lat
-    z = Math.min(34, Math.max(3.5, (h * 51) / (w * 24)))
-  }
   const ratio = Math.min(2, window.devicePixelRatio)
   for (const ctx of [surface, air]) {
     ctx.canvas.width = w * ratio
@@ -355,7 +445,7 @@ function mapEvents() {
   }
   $('plus').onclick = () => zoom(1.4)
   $('minus').onclick = () => zoom(1 / 1.4)
-  $('center').onclick = () => focusMap()
+  $('center').onclick = () => (pinned ? focusMap() : focusMap(true))
   $('center').insertAdjacentHTML(
     'afterend',
     '<button id="national" title="Seluruh Indonesia" aria-label="Seluruh Indonesia">ID</button>',
@@ -392,12 +482,21 @@ function mapEvents() {
   }
   map.onpointerdown = (e) => {
     if (e.target.closest('button')) return
+    probe.hidden = true
     map.setPointerCapture(e.pointerId)
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false })
   }
   map.onpointermove = (e) => {
     const p = pointers.get(e.pointerId)
-    if (!p) return
+    if (!p) {
+      if (pointers.size === 0 && e.pointerType === 'mouse' && !e.target.closest('button')) {
+        const box = map.getBoundingClientRect()
+        showProbe(e.clientX - box.left, e.clientY - box.top)
+      } else probe.hidden = true
+      return
+    }
+    probe.hidden = true
+    if (Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 5) p.moved = true
     const d = pointers.size === 2 ? dist() : 0
     if (!d) {
       lon -= (e.clientX - p.x) / k
@@ -408,7 +507,16 @@ function mapEvents() {
     if (d) zoom(dist() / d)
     else paint()
   }
-  map.onpointerup = map.onpointercancel = (e) => pointers.delete(e.pointerId)
+  map.onpointerup = (e) => {
+    const p = pointers.get(e.pointerId)
+    pointers.delete(e.pointerId)
+    if (p && !p.moved && pointers.size === 0 && !e.target.closest('button')) {
+      const box = map.getBoundingClientRect()
+      pickPoint(e.clientX - box.left, e.clientY - box.top)
+    }
+  }
+  map.onpointercancel = (e) => pointers.delete(e.pointerId)
+  map.onpointerleave = () => (probe.hidden = true)
   $('labels').onclick = (e) => {
     const el = e.target.closest('button')
     if (el) choose(cities[+el.dataset.p])

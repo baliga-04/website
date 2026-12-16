@@ -111,7 +111,7 @@ const layers = [
   ],
 ]
 const num = (v) => (Number.isFinite(v) ? v.toLocaleString('id-ID', { maximumFractionDigits: 1 }) : '–')
-const fmt = (v, l) => (l === 1 && v >= 10 ? '10+' : num(v))
+const fmt = (v, l) => (l === 1 && v >= 10 ? '10+' : l >= 5 ? v.toLocaleString('id-ID', { useGrouping: false, maximumFractionDigits: 1 }) : num(v))
 const weather = (c) =>
   c == null
     ? 'Tanpa kode cuaca'
@@ -194,6 +194,7 @@ let times = [],
   rows = [],
   playing = null,
   following = true,
+  pinned = false,
   pointRev = 0,
   gridRev = 0
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';')

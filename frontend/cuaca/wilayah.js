@@ -20,8 +20,9 @@ function offsetFor(code) {
   const id = +code.slice(0, 2)
   return id >= 81 ? 9 : [51, 52, 53, 63, 64, 65, 71, 72, 73, 74, 75, 76].includes(id) ? 8 : 7
 }
-function choose(p) {
+function choose(p, focus = true) {
   choiceRev++
+  pinned = true
   selected = p
   $('search').value = ''
   $('hits').replaceChildren()
@@ -30,7 +31,8 @@ function choose(p) {
   const at = following ? Date.now() : times[step]
   period()
   step = nearest(at)
-  focusMap()
+  if (focus) focusMap()
+  else paint()
   if ($('dock').classList.contains('mini')) $('collapse').click()
   loadPoint()
 }

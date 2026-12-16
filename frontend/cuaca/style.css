@@ -1448,3 +1448,36 @@ canvas {
     height: 44px;
   }
 }
+
+/* Tooltip kursor interaktif & perbaikan jarak angka legenda */
+#map {
+  cursor: crosshair;
+}
+#probe {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  background: #0b243be8;
+  color: #fff;
+  padding: 5px 9px;
+  border-radius: 9px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+#probe strong {
+  display: block;
+  font-weight: 700;
+}
+#probe small {
+  color: #a6cde6;
+  font-size: 11px;
+}
+#scale {
+  min-width: 220px;
+}
+#scale .numbers {
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
