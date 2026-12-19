@@ -116,7 +116,7 @@ function show(s) {
 }
 function play(run) {
   clearInterval(playing)
-  if (run) following = false
+  if (run) { following = false; window.cycloneLayer?.draw() }
   playing = run ? setInterval(() => show((step + 1) % times.length), 1550) : null
   $('play').innerHTML =
     '<svg width="19" height="19" viewBox="0 0 20 20"><path fill="currentColor" d="' +

@@ -7,6 +7,7 @@
   <title>Peta Cuaca Indonesia · ITERA</title>
   <link rel="icon" href="favicon.png" />
   <link rel="stylesheet" href="cuaca/style.css?v=tahap1-lokasi" />
+  <link rel="stylesheet" href="cuaca/siklon.css?v=1" />
   <body>
     <header>
       <div class="brand">
@@ -53,6 +54,7 @@
       >
         <canvas id="base"></canvas><canvas id="flow"></canvas>
         <div id="labels"></div>
+        <div id="cyclone-markers" aria-label="Posisi sistem tropis JTWC"></div>
       </div>
       <nav id="layers" aria-label="Parameter peta"></nav>
       <div id="tools">
@@ -81,6 +83,12 @@
           <i aria-hidden="true"></i><span>BMKG kini</span><b aria-hidden="true">…</b>
         </button>
         <span id="bmkg-layer-info" role="status"></span>
+        <div class="cyclone-controls">
+          <button id="cyclone-layer" type="button" role="switch" aria-checked="false" title="Tampilkan posisi siklon dan gangguan tropis JTWC"><i aria-hidden="true"></i><span>Siklon kini</span></button>
+          <button id="cyclone-list" type="button" aria-haspopup="dialog" title="Daftar dan informasi siklon JTWC" aria-label="Informasi siklon JTWC"><span aria-hidden="true">🌀</span><b>…</b><span class="cyclone-sr">Rincian siklon</span></button>
+        </div>
+        <span id="cyclone-status" role="status" class="cyclone-sr"></span>
+        <span id="cyclone-domain" hidden>Regional · garis putus: batas grid cuaca</span>
       </div>
       <div id="message" hidden role="status"></div>
       <div id="notice">Memuat peta Indonesia…</div>
@@ -119,8 +127,9 @@
     </dialog>
     <script src="cuaca/core.js?v=tahap1-lokasi"></script>
     <script src="cuaca/validasi.js?v=tahap1-lokasi"></script>
-    <script src="cuaca/peta.js?v=tahap1-lokasi"></script>
+    <script src="cuaca/peta.js?v=siklon1"></script>
     <script src="cuaca/wilayah.js?v=tahap1-lokasi"></script>
-    <script src="cuaca/panel.js?v=tahap1-lokasi"></script>
+    <script src="cuaca/panel.js?v=siklon1"></script>
+    <script defer src="cuaca/siklon.js?v=1"></script>
   </body>
 </html>

@@ -17,7 +17,9 @@ let lon = 118,
   h,
   k,
   wind = null,
+  cycloneView = false,
   anim = !matchMedia('(prefers-reduced-motion: reduce)').matches
+const mapBounds = () => cycloneView ? [65, -30, 165, 30] : [W,S,E,T]
 const xpos = (x) => (x - lon) * k + w / 2,
   ypos = (y) => (merc(lat) - merc(y)) * k + h / 2
 const toLon = (x) => lon + (x - w / 2) / k,
@@ -171,7 +173,8 @@ function reliefTile(l, x, y) {
 function terrain() {
   if (!k) return
   const c = surface
-  c.fillStyle = '#327f9d'
+  const [west,south,east,north] = mapBounds()
+  c.fillStyle = cycloneView ? '#52768c' : '#327f9d'
   c.fillRect(0, 0, w, h)
   c.save()
   c.beginPath()
@@ -185,6 +188,11 @@ function terrain() {
       c.drawImage(sheet, 0.5, j + 0.5, nx - 1, 4, xpos(W), top, k * (E - W), bottom - top + 0.6)
     }
   }
+  c.restore()
+  c.save()
+  c.beginPath()
+  c.rect(xpos(west),ypos(north),k*(east-west),ypos(south)-ypos(north))
+  c.clip()
   const l = clamp(Math.round(Math.log2((k * 360) / 256)), 5, 10),
     side = 360 / 2 ** l,
     px = k * side
@@ -194,7 +202,7 @@ function terrain() {
     for (let y = y0; y <= y0 + Math.ceil(h / px); y++) {
       const a = xpos(x * side - 180),
         b = h / 2 + (merc(lat) - 180 + y * side) * k
-      if (a > w || b > h || a + px < xpos(W) || a > xpos(E) || b > ypos(S) || b + px < ypos(T)) continue
+      if (a > w || b > h || a + px < xpos(west) || a > xpos(east) || b > ypos(south) || b + px < ypos(north)) continue
       const tile = reliefTile(l, x, y)
       if (tile) c.drawImage(tile, a, b, px + 0.5, px + 0.5)
     }
@@ -213,6 +221,14 @@ function terrain() {
   c.strokeStyle = '#04284199'
   for (const p of boundaries) c.stroke(p)
   c.restore()
+  if (cycloneView) {
+    c.save()
+    c.strokeStyle='#dce9f4b0'
+    c.lineWidth=1.5
+    c.setLineDash([6,4])
+    c.strokeRect(xpos(W),ypos(T),k*(E-W),ypos(S)-ypos(T))
+    c.restore()
+  }
   window.bmkgNowcast?.draw(c)
 }
 function paint() {
@@ -220,16 +236,18 @@ function paint() {
   // Sisakan ruang untuk tombol di tepi peta, terutama di layar pendek.
   const phone = w <= 650
   const usable = phone ? w - 70 : w < 900 ? w - 176 : w - 2 * ($('layers').offsetWidth + 22)
-  k = Math.min(w / 51, Math.max(1, usable) / 47, h / 18.8) * z
+  const [west,south,east,north] = mapBounds()
+  k = (cycloneView ? Math.min(Math.max(1,usable)/(east-west),h/(merc(north)-merc(south))) :
+    Math.min(w / 51, Math.max(1, usable) / 47, h / 18.8)) * z
   const halfWidth = w / (2 * k)
-  if (z === 1 || halfWidth >= (E - W) / 2) {
+  if (z === 1 || halfWidth >= (east - west) / 2) {
     // Pada skala nasional pusatkan grid di ruang yang bebas dari kontrol.
-    const spare = Math.max(0, w - (E - W) * k)
-    lon = (W + E) / 2 + (phone ? Math.min(20, (w - 47 * k) / 2) :
+    const spare = Math.max(0, w - (east - west) * k)
+    lon = (west + east) / 2 + (phone ? Math.min(20, (w - 47 * k) / 2) :
       w < 900 ? -Math.min(14, spare / 2) : 0) / k
-  } else lon = clamp(lon, W + halfWidth, E - halfWidth)
-  const half = Math.min((merc(T) - merc(S)) / 2, h / (2 * k))
-  lat = inv(clamp(merc(lat), merc(S) + half, merc(T) - half))
+  } else lon = clamp(lon, west + halfWidth, east - halfWidth)
+  const half = Math.min((merc(north) - merc(south)) / 2, h / (2 * k))
+  lat = inv(clamp(merc(lat), merc(south) + half, merc(north) - half))
   terrain()
   air.clearRect(0, 0, w, h)
   const sx = xpos(selected.lon),
@@ -239,7 +257,7 @@ function paint() {
     [0, h - 95, 290, h],
     [w - 250, h - 25, w, h],
     [w - 74, 0, w, 245],
-    ...['layers', 'status', 'bmkg-layer'].map(id => {
+    ...['layers', 'status', 'bmkg-layer', 'cyclone-layer', 'cyclone-list'].map(id => {
       const b = $(id).getBoundingClientRect()
       return [b.left - frame.left, b.top - frame.top, b.right - frame.left, b.bottom - frame.top]
     }),
@@ -299,6 +317,7 @@ function paint() {
       '</span></button>'
   }
   $('labels').innerHTML = html
+  window.cycloneLayer?.draw()
   $('plus').disabled = z >= 45
   $('minus').disabled = z <= 1
 }
@@ -311,6 +330,7 @@ function zoom(f, x = w / 2, y = h / 2) {
   paint()
 }
 function focusMap(all = false) {
+  if (cycloneView) { cycloneView=false; z=1; paint() }
   lat = all ? -2 : selected.lat
   lon = all ? 118 : selected.lon
   z = all ? 1 : Math.min(34, Math.max(7, Math.min(w / 4, h / 1.65) / (k / z)))
@@ -370,7 +390,7 @@ async function outlines() {
     obj.features.flatMap((f) => {
       const g = f.geometry
       return (g.type === 'Polygon' ? [g.coordinates] : g.coordinates)
-        .filter((poly) => poly[0].some(([x, y]) => x >= W && x <= E && y >= S && y <= T))
+        .filter((poly) => poly[0].some(([x, y]) => x >= 60 && x <= 170 && y >= -35 && y <= 35))
         .map((poly) => {
           const p = new Path2D()
           for (const ring of poly) {
@@ -448,6 +468,7 @@ function mapEvents() {
     )
   }
   map.onkeydown = (e) => {
+    if (e.target.closest('button')) return
     if (e.key === '+' || e.key === '=') zoom(1.25)
     if (e.key === '-') zoom(0.8)
     if (e.key.startsWith('Arrow')) {

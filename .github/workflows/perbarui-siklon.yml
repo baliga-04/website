@@ -1,0 +1,41 @@
+name: Perbarui siklon JTWC
+on:
+  push:
+    branches: [main, 'perbaikan/tahap-1']
+    paths:
+      - 'backend/siklon.py'
+      - 'backend/publish_siklon.sh'
+      - 'tests/test_siklon.py'
+      - 'frontend/cuaca/siklon*'
+      - '.github/workflows/perbarui-siklon.yml'
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: siklon-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Periksa dan ambil advisory JTWC
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Uji parser dan sintaks
+        run: |
+          python -m unittest discover -s tests -p test_siklon.py -v
+          node --check frontend/cuaca/siklon.js
+      - name: Ambil snapshot
+        run: python -m backend.siklon --output "$RUNNER_TEMP/siklon.json"
+      - name: Terbitkan snapshot saja (main)
+        if: github.ref == 'refs/heads/main'
+        run: bash backend/publish_siklon.sh "$RUNNER_TEMP/siklon.json"
