@@ -8,8 +8,11 @@ const probe = document.createElement('div')
 probe.id = 'probe'
 probe.hidden = true
 map.appendChild(probe)
-const merc = (y) => Math.asinh(Math.tan(y * rad)) / rad,
-  inv = (y) => Math.atan(Math.sinh(y * rad)) / rad
+const MERC_LIMIT=85.05112878
+const regionalMerc = (y) => Math.asinh(Math.tan(clamp(y,-MERC_LIMIT,MERC_LIMIT) * rad)) / rad
+// Global equirectangular, termasuk kutub; Indonesia tetap Mercator.
+const merc = (y) => worldMode()?y:regionalMerc(y),
+  inv = (y) => worldMode()?y:Math.atan(Math.sinh(y * rad)) / rad
 let lon = 118,
   lat = -2,
   z = 1,
@@ -19,7 +22,7 @@ let lon = 118,
   wind = null,
   cycloneView = false,
   anim = !matchMedia('(prefers-reduced-motion: reduce)').matches
-const mapBounds = () => cycloneView ? [65, -30, 165, 30] : [W,S,E,T]
+const mapBounds = () => worldMode()?[-180,-90,180,90]:cycloneView ? [65, -30, 165, 30] : [W,S,E,T]
 const xpos = (x) => (x - lon) * k + w / 2,
   ypos = (y) => (merc(lat) - merc(y)) * k + h / 2
 const toLon = (x) => lon + (x - w / 2) / k,
@@ -27,6 +30,7 @@ const toLon = (x) => lon + (x - w / 2) / k,
 let cities = [],
   boundaries = [],
   islands = [],
+  worldIslands = [],
   lastMap = false
 const layerUnits = [' km/jam', ' mm', '°C', '%', '%', ' hPa', ' W/m²', ' J/kg', ' J/kg']
 const displayUnit = () => layer === 1 ? ' mm/' + interval() + ' jam' : layerUnits[layer]
@@ -39,6 +43,7 @@ const valueText = (v) => {
 }
 function hasLayer(i) {
   const name = layers[i][6]
+  if (worldMode()) return name==='wind'||WORLD_FIELDS.includes(name)
   if (!grid || grid.key !== model) return true
   if (name === 'wind') return fieldIndex('wind_u_component_10m') >= 0 && fieldIndex('wind_v_component_10m') >= 0
   return fieldIndex(name) >= 0
@@ -46,7 +51,7 @@ function hasLayer(i) {
 function interpAt(qLat, qLon) {
   const row = fromGrid({ lat: qLat, lon: qLon }, times[step])
   if (!row) return null
-  return { val: row[layers[layer][2]], dir: layer === 0 ? row[4] : null }
+  return { val: row[layers[layer][2]], dir: layer === 0 ? row[4] : null, resolution:row.resolution }
 }
 function showProbe(cx, cy) {
   if (!lastMap || !w || !h) return (probe.hidden = true)
@@ -64,7 +69,7 @@ function showProbe(cx, cy) {
     pLat.toFixed(2).replace('.', ',') +
     '°, ' +
     pLon.toFixed(2).replace('.', ',') +
-    '°</small>'
+    '°'+(res.resolution?' · grid '+(res.resolution===.25?'0,25°':'1°'):'')+'</small>'
   probe.hidden = false
   const left = cx + 14 + probe.offsetWidth > w ? cx - probe.offsetWidth - 12 : cx + 14
   const top = cy - probe.offsetHeight - 10 < 8 ? cy + 16 : cy - probe.offsetHeight - 10
@@ -74,6 +79,13 @@ function showProbe(cx, cy) {
 function pickPoint(cx, cy) {
   const pLat = toLat(cy),
     pLon = toLon(cx)
+  if(worldMode()){
+    if(Math.abs(pLat)>90 || Math.abs(pLon)>180)return
+    const p=worldPoint(pLat,pLon), warn=window.bmkgNowcast?.atPoint(p)
+    choose(p,false,!!warn)
+    if(warn)window.bmkgNowcast.showPoint(warn)
+    return
+  }
   if (pLat < S || pLat > T || pLon < W || pLon > E) return
   const p = freePoint(pLat, pLon)
   const warn = window.bmkgNowcast?.atPoint(p)
@@ -81,19 +93,23 @@ function pickPoint(cx, cy) {
   if (warn) window.bmkgNowcast.showPoint(warn)
   if (p.uncertain) toast('Zona belum pasti. WIB dipakai sementara. Pilih zona lewat ringkasan titik.')
 }
+let tilePalette=null
 function field() {
-  if (grid && grid.key === model && !hasLayer(layer)) {
+  if (!hasLayer(layer)) {
     const prevTitle = layers[layer][0]
     layer = 0
     toast(prevTitle + ' tidak tersedia di ' + MODELS[model] + ', dialihkan ke Angin.')
   }
-  const [title, unit, idx, key, breaks, colors, fieldName] = layers[layer]
+  const [title, unit, idx, key, regularBreaks, colors, fieldName] = layers[layer]
+  const worldBreaks={0:[0,10,20,35,55,80,120],1:[0,.5,2,5,10,25,60],2:[-50,-30,-10,0,15,30,45],5:[950,975,990,1010,1020,1040,1060]}
+  const breaks=worldMode()?(worldBreaks[layer]||regularBreaks):regularBreaks
   const rgb = colors.map((s) =>
     s
       .slice(1)
       .match(/../g)
       .map((n) => parseInt(n, 16)),
   )
+  tilePalette={fieldName,breaks,rgb}
   const o = offset(times[step])
   document.querySelectorAll('#layers button').forEach((el, i) => {
     const ok = hasLayer(i)
@@ -111,8 +127,10 @@ function field() {
     '</span><div class="strip" style="background:linear-gradient(90deg,' +
     colors.join(',') +
     ')"></div><div class="numbers">' +
-    breaks.map((v) => '<div>' + fmt(v, layer) + '</div>').join('') +
+    breaks.map((v,i) => '<div>' + (worldMode() ? num(v)+(i===breaks.length-1&&[0,1].includes(layer)?'+':'') : fmt(v, layer)) + '</div>').join('') +
     '</div>'
+  const {nx,ny}=shapeOf(model), N=nx*ny
+  if(sheet.width!==nx||sheet.height!==ny){sheet.width=nx;sheet.height=ny}
   const ctx = sheet.getContext('2d'),
     im = ctx.createImageData(nx, ny)
   const stride = grid.meta.count * N,
@@ -133,6 +151,32 @@ function field() {
     im.data[pos + 3] = 255
   }
   ctx.putImageData(im, 0, 0)
+}
+function weatherTileSheet(d,t) {
+  if(!tilePalette)return null
+  const key=layer+'|'+t
+  if(d.paintKey===key)return d.paintSheet
+  const {fieldName,breaks,rgb}=tilePalette
+  const o=offset(t,d), n=61, N=n*n, stride=N*4
+  if(o<0)return null
+  const fIdx=d.meta.fields.indexOf(fieldName)
+  if(fieldName!=='wind'&&fIdx<0)return null
+  const canvas=d.paintSheet||document.createElement('canvas')
+  canvas.width=canvas.height=n
+  const ctx=canvas.getContext('2d'), im=ctx.createImageData(n,n)
+  for(let i=0;i<N;i++){
+    const v=fieldName==='wind'?Math.hypot(d.values[o+3*stride+i],d.values[o+4*stride+i])*.36:
+      gridValue(fieldName,d.values[o+fIdx*stride+i])
+    if(!Number.isFinite(v))continue
+    let j=0;while(j<breaks.length-2&&v>breaks[j+1])j++
+    const f=clamp((v-breaks[j])/(breaks[j+1]-breaks[j]),0,1)
+    const pos=((n-1-Math.floor(i/n))*n+i%n)*4
+    for(let c=0;c<3;c++)im.data[pos+c]=rgb[j][c]+f*(rgb[j+1][c]-rgb[j][c])
+    im.data[pos+3]=255
+  }
+  ctx.putImageData(im,0,0)
+  d.paintKey=key;d.paintSheet=canvas
+  return canvas
 }
 const tiles = new Map()
 let tileTimer
@@ -174,13 +218,21 @@ function terrain() {
   if (!k) return
   const c = surface
   const [west,south,east,north] = mapBounds()
-  c.fillStyle = cycloneView ? '#52768c' : '#327f9d'
+  c.fillStyle = cycloneView || worldMode() ? '#52768c' : '#327f9d'
   c.fillRect(0, 0, w, h)
   c.save()
   c.beginPath()
-  c.rect(xpos(W), ypos(T), k * (E - W), ypos(S) - ypos(T))
+  if(worldMode()) c.rect(xpos(-180),ypos(90),k*360,ypos(-90)-ypos(90))
+  else c.rect(xpos(W), ypos(T), k * (E - W), ypos(S) - ypos(T))
   c.clip()
-  if (lastMap) {
+  if (lastMap && worldMode()) {
+    // Grid lintang-bujur pada proyeksi equirectangular; tanpa distorsi Mercator kutub.
+    c.drawImage(sheet,.5,.5,360,180,xpos(-180),ypos(90),k*360,k*180)
+    for(const spec of visibleWeather()){
+      const d=cachedWeather(spec), fine=d&&weatherTileSheet(d,times[step])
+      if(fine)c.drawImage(fine,.5,.5,60,60,xpos(d.shape.west),ypos(d.shape.south+15),k*15,k*15)
+    }
+  } else if (lastMap) {
     // Proyeksi grid lintang reguler ke Mercator per pita, dengan tepi setengah sel.
     for (let j = 0; j < ny - 1; j += 4) {
       const top = ypos(T - j / 4),
@@ -198,7 +250,7 @@ function terrain() {
     px = k * side
   const x0 = Math.floor((180 + lon - w / 2 / k) / side),
     y0 = Math.floor((180 - merc(lat) - h / 2 / k) / side)
-  for (let x = x0; x <= x0 + Math.ceil(w / px); x++)
+  if(!worldMode()) for (let x = x0; x <= x0 + Math.ceil(w / px); x++)
     for (let y = y0; y <= y0 + Math.ceil(h / px); y++) {
       const a = xpos(x * side - 180),
         b = h / 2 + (merc(lat) - 180 + y * side) * k
@@ -212,16 +264,16 @@ function terrain() {
   c.strokeStyle = '#052f53a6'
   c.lineWidth = 1.1 / k
   c.fillStyle = lastMap ? '#e3f9ff12' : '#62acac'
-  for (const p of islands) {
+  for (const p of (worldMode()?worldIslands:islands)) {
     c.fill(p, 'evenodd')
     c.stroke(p)
   }
   c.setLineDash([3 / k, 3 / k])
   c.lineWidth = 0.85 / k
   c.strokeStyle = '#04284199'
-  for (const p of boundaries) c.stroke(p)
+  if(!worldMode()) for (const p of boundaries) c.stroke(p)
   c.restore()
-  if (cycloneView) {
+  if (cycloneView && !worldMode()) {
     c.save()
     c.strokeStyle='#dce9f4b0'
     c.lineWidth=1.5
@@ -237,13 +289,13 @@ function paint() {
   const phone = w <= 650
   const usable = phone ? w - 70 : w < 900 ? w - 176 : w - 2 * ($('layers').offsetWidth + 22)
   const [west,south,east,north] = mapBounds()
-  k = (cycloneView ? Math.min(Math.max(1,usable)/(east-west),h/(merc(north)-merc(south))) :
+  k = (worldMode()?Math.min(w/360,h/180):cycloneView ? Math.min(Math.max(1,usable)/(east-west),h/(merc(north)-merc(south))) :
     Math.min(w / 51, Math.max(1, usable) / 47, h / 18.8)) * z
   const halfWidth = w / (2 * k)
   if (z === 1 || halfWidth >= (east - west) / 2) {
     // Pada skala nasional pusatkan grid di ruang yang bebas dari kontrol.
     const spare = Math.max(0, w - (east - west) * k)
-    lon = (west + east) / 2 + (phone ? Math.min(20, (w - 47 * k) / 2) :
+    lon = (west + east) / 2 + (worldMode()?0:phone ? Math.min(20, (w - 47 * k) / 2) :
       w < 900 ? -Math.min(14, spare / 2) : 0) / k
   } else lon = clamp(lon, west + halfWidth, east - halfWidth)
   const half = Math.min((merc(north) - merc(south)) / 2, h / (2 * k))
@@ -287,7 +339,7 @@ function paint() {
         : valueText(fromGrid(selected, times[step])) + (preferPoint ? ' · Grid' : '')) +
       '</b></div>'
   }
-  for (const [i, p] of cities.entries()) {
+  for (const [i, p] of (worldMode()&&z<4?[]:cities.entries())) {
     const u = xpos(p.lon),
       v = ypos(p.lat) + 19,
       d = Math.max(31, p.name.length * 4.4) + 6
@@ -319,9 +371,11 @@ function paint() {
   $('labels').innerHTML = html
   window.cycloneLayer?.draw()
   $('plus').disabled = z >= 45
-  $('minus').disabled = z <= 1
+  $('minus').disabled = worldMode() && z <= 1
+  scheduleWeatherTiles()
 }
 function zoom(f, x = w / 2, y = h / 2) {
+  if(f<1&&z<=1&&!worldMode()){changeModel('world');return}
   const next = clamp(z * f, 1, 45),
     r = (1 - z / next) / k
   lon += (x - w / 2) * r
@@ -330,6 +384,11 @@ function zoom(f, x = w / 2, y = h / 2) {
   paint()
 }
 function focusMap(all = false) {
+  if(worldMode()){
+    lat=all?0:selected.lat;lon=all?0:selected.lon
+    z=all?1:Math.min(45,Math.max(4,Math.min(w/8,h/5)/(k/z)))
+    paint();return
+  }
   if (cycloneView) { cycloneView=false; z=1; paint() }
   lat = all ? -2 : selected.lat
   lon = all ? 118 : selected.lon
@@ -370,49 +429,59 @@ function flow(now) {
   air.beginPath()
   for (const p of dots) {
     if (--p.age < 0 || p.x < 0 || p.x >= w || p.y < 0 || p.y >= h) resetDot(p)
-    const x = (lon + (p.x - w / 2) / k - W) * 4,
-      y = (inv(merc(lat) - (p.y - h / 2) / k) - S) * 4
+    const g=shapeOf(model),nx=g.nx,ny=g.ny
+    const x = (lon + (p.x - w / 2) / k - g.west) / g.res,
+      y = (inv(merc(lat) - (p.y - h / 2) / k) - g.south) / g.res
     if (x < 0 || y < 0 || x >= nx - 1 || y >= ny - 1) continue
     const a = x % 1,
       b = y % 1,
       n = Math.floor(y) * nx + Math.floor(x)
     const at = (A) =>
       (A[n] * (1 - a) + A[n + 1] * a) * (1 - b) + (A[n + nx] * (1 - a) + A[n + nx + 1] * a) * b
+    const fine=worldMode()?worldFineVector({lon:toLon(p.x),lat:toLat(p.y)},times[step]):null
     air.moveTo(p.x, p.y)
-    p.x += at(wind[0]) * 0.038
-    p.y -= at(wind[1]) * 0.038
+    p.x += (fine?fine[0]:at(wind[0])) * 0.038
+    p.y -= (fine?fine[1]:at(wind[1])) * 0.038
     air.lineTo(p.x, p.y)
   }
   air.stroke()
 }
-async function outlines() {
-  const paths = (obj) =>
-    obj.features.flatMap((f) => {
+function geoPaths(obj,global=false) {
+  return obj.features.flatMap((f) => {
       const g = f.geometry
       return (g.type === 'Polygon' ? [g.coordinates] : g.coordinates)
-        .filter((poly) => poly[0].some(([x, y]) => x >= 60 && x <= 170 && y >= -35 && y <= 35))
+        .filter((poly) => global || poly[0].some(([x, y]) => x >= 60 && x <= 170 && y >= -35 && y <= 35))
         .map((poly) => {
           const p = new Path2D()
           for (const ring of poly) {
-            ring.forEach(([x, y], i) => (i ? p.lineTo(x, merc(y)) : p.moveTo(x, merc(y))))
+            ring.forEach(([x, y], i) => (i ? p.lineTo(x, global?y:regionalMerc(y)) : p.moveTo(x, global?y:regionalMerc(y))))
             p.closePath()
           }
           return p
         })
     })
+}
+let worldOutlineTask
+function loadWorldOutlines(){
+  if(!worldOutlineTask) worldOutlineTask=getJSON('data/world-110m.geojson').then(geo=>{
+    worldIslands=geoPaths(geo,true);paint()
+  }).catch(()=>{worldOutlineTask=null;toast('Batas negara global belum termuat.')})
+  return worldOutlineTask
+}
+async function outlines() {
   await Promise.all(
     ['world_countries', 'idn_provinces'].map(async (f, i) => {
       const geo = await getJSON('data/' + f + '.geojson')
       if (i) {
         indexProvinces(geo)
-        if (selected.custom && !selected.manual) {
+        if (!worldMode() && selected.custom && !selected.manual) {
           const updated = selected.device
             ? devicePoint(selected.lat, selected.lon, selected.accuracy)
             : freePoint(selected.lat, selected.lon)
           if (updated.province) choose(updated, false)
         }
       }
-      const p = paths(geo)
+      const p = geoPaths(geo)
       if (i) boundaries = p
       else islands = p
       paint()
@@ -446,13 +515,15 @@ function mapEvents() {
   $('center').onclick = locateDevice
   $('center').insertAdjacentHTML(
     'afterend',
-    '<button id="national" title="Seluruh Indonesia" aria-label="Seluruh Indonesia">ID</button>',
+    '<button id="national" title="Seluruh Indonesia" aria-label="Seluruh Indonesia">ID</button><button id="world-view" aria-label="Seluruh dunia" title="Seluruh dunia" aria-pressed="false">🌐</button>',
   )
   $('national').onclick = () => {
     finishLocation()
     window.bmkgNowcast?.clearFocus()
+    if(worldMode())changeModel(regionalModel)
     focusMap(true)
   }
+  $('world-view').onclick=()=>{if(!worldMode())changeModel('world');else focusMap(true)}
   $('anim').setAttribute('aria-pressed', anim)
   $('anim').onclick = () => {
     anim = !anim

@@ -3,11 +3,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <link rel="stylesheet" href="cuaca/peringatan.css?v=3" />
-  <script defer src="cuaca/peringatan.js?v=3"></script>
+  <script defer src="cuaca/peringatan.js?v=tiles2"></script>
   <title>Peta Cuaca Indonesia · ITERA</title>
   <link rel="icon" href="favicon.png" />
   <link rel="stylesheet" href="cuaca/style.css?v=tahap1-lokasi" />
   <link rel="stylesheet" href="cuaca/siklon.css?v=1" />
+  <link rel="stylesheet" href="cuaca/global.css?v=1" />
   <body>
     <header>
       <div class="brand">
@@ -39,6 +40,7 @@
         </button>
         <select id="model" aria-label="Model peta">
           <option value="gfs">GFS</option>
+          <option value="world">GFS Global (0,25°)</option>
           <option value="ifs">ECMWF IFS</option>
           <option value="aifs">ECMWF AIFS</option></select
         ><button id="help" title="Informasi data dan cara penggunaan" aria-label="Informasi">
@@ -125,11 +127,12 @@
       <button id="close" aria-label="Tutup"><i data-icon="close"></i></button>
       <div id="dialog-body"></div>
     </dialog>
-    <script src="cuaca/core.js?v=tahap1-lokasi"></script>
-    <script src="cuaca/validasi.js?v=tahap1-lokasi"></script>
-    <script src="cuaca/peta.js?v=siklon1"></script>
-    <script src="cuaca/wilayah.js?v=tahap1-lokasi"></script>
-    <script src="cuaca/panel.js?v=siklon1"></script>
-    <script defer src="cuaca/siklon.js?v=1"></script>
+    <script src="cuaca/core.js?v=tiles2"></script>
+    <script src="cuaca/validasi.js?v=tiles2"></script>
+    <script src="cuaca/weather-tiles.js?v=tiles2"></script>
+    <script src="cuaca/peta.js?v=tiles2"></script>
+    <script src="cuaca/wilayah.js?v=tiles2"></script>
+    <script src="cuaca/panel.js?v=tiles2"></script>
+    <script defer src="cuaca/siklon.js?v=tiles2"></script>
   </body>
 </html>

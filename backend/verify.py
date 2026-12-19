@@ -33,7 +33,7 @@ def verify(site):
     d = site/'rolling-data'
     meta = json.loads((d/'index.json').read_text())
     now = meta['built']
-    if meta['version']!=2 or (meta['width'],meta['height'])!=(NX,NY) or set(meta['models'])!=set(STEPS):
+    if meta['version']!=3 or (meta['width'],meta['height'])!=(NX,NY) or set(meta['models'])!=set(STEPS):
         raise ValueError('Katalog tidak lengkap')
     if meta.get('bounds') != [WEST, SOUTH, EAST, NORTH]:
         raise ValueError('Koordinat grid tidak sesuai')
@@ -52,7 +52,7 @@ def verify(site):
             raise ValueError('Daftar parameter tidak sesuai')
         for zone in (7,8,9):
             delta = (times+zone*HOUR)//DAY-(now+zone*HOUR)//DAY
-            for date in range(-7,8):
+            for date in range(-3,4):
                 if np.count_nonzero(delta==date)!=24//step:
                     raise ValueError('Jam lokal tidak lengkap')
         filename = key+'-'+model['sha256'][:16]+'.bin'

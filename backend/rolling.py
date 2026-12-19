@@ -45,11 +45,11 @@ def model_fields(key):
 
 
 def window(now, step):
-    """Gabungan tujuh tanggal sebelum & sesudah hari lokal ketiga zona Indonesia."""
+    """Gabungan tiga tanggal sebelum & sesudah hari lokal ketiga zona Indonesia."""
     limits = []
     for zone in (7,8,9):
         start = (int(now)+zone*HOUR)//DAY*DAY-zone*HOUR
-        limits.append((start-7*DAY, start+8*DAY))
+        limits.append((start-3*DAY, start+4*DAY))
     interval = step*HOUR
     first = -(-min(x[0] for x in limits)//interval)*interval
     return np.arange(first,max(x[1] for x in limits),interval,dtype=np.int64)
@@ -180,13 +180,13 @@ def build(output, now, read=collect):
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         site=Path(tmp)/'site'
-        shutil.copytree(ROOT/'frontend',site,ignore=shutil.ignore_patterns('output','rolling-data','*.bak','__pycache__'))
+        shutil.copytree(ROOT/'frontend',site,ignore=shutil.ignore_patterns('output','rolling-data','global-data','*.bak','__pycache__'))
         d=site/'rolling-data'
         d.mkdir()
         models={}
         for k in DOMAINS:
             models[k]=pack(k,now,d,read)
-        info=dict(version=2,built=int(now),bounds=[WEST,SOUTH,EAST,NORTH],width=NX,height=NY,models=models)
+        info=dict(version=3,built=int(now),bounds=[WEST,SOUTH,EAST,NORTH],width=NX,height=NY,models=models)
         (d/'index.json').write_text(json.dumps(info))
         size=sum(p.stat().st_size for p in site.rglob('*') if p.is_file())
         print('Ukuran situs', round(size/1e6,2),'MB',flush=True)
@@ -196,6 +196,7 @@ def build(output, now, read=collect):
 
 
 if __name__=='__main__':
-    t=int(time.time())
+    import sys
+    t=int(sys.argv[1]) if len(sys.argv)>1 else int(time.time())
     print('Waktu acuan UTC',datetime.fromtimestamp(t,timezone.utc),flush=True)
     build(ROOT/'_site',t)

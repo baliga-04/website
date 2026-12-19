@@ -23,10 +23,10 @@ class RollingTest(unittest.TestCase):
             for step in (3,6):
                 now=T+hour*r.HOUR
                 times=r.window(now,step)
-                self.assertLessEqual(len(times),128)
+                self.assertLessEqual(len(times),64)
                 for z in (7,8,9):
                     days=(times+z*r.HOUR)//r.DAY-(now+z*r.HOUR)//r.DAY
-                    self.assertEqual([int((days==d).sum()) for d in range(-7,8)],[24//step]*15)
+                    self.assertEqual([int((days==d).sum()) for d in range(-3,4)],[24//step]*7)
 
     def test_evict(self):
         for step in (3,6):
@@ -81,7 +81,7 @@ class RollingTest(unittest.TestCase):
         now = T + 13*r.HOUR
         meta = dict(last_run_initialisation_time=T+6*r.HOUR,
                     temporal_resolution_seconds=10800,
-                    data_end_time=T+6*r.DAY+9*r.HOUR)
+                    data_end_time=T+2*r.DAY+9*r.HOUR)
         def read(k,m,n,times):
             self.assertEqual(k,'ifs')
             self.assertEqual(times[-1]-m['data_end_time'],30*r.HOUR)

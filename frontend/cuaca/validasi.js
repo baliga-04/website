@@ -49,7 +49,7 @@ function fieldsFor(m) {
 function validMeta(m, c, built) {
   return c && [c.first, c.run, c.count, c.cycleEnd, built].every(Number.isSafeInteger) &&
     c.run <= built && built - c.run < 30 * 3600 && c.cycleEnd > built && c.first % (interval(m) * 3600) === 0 &&
-    c.count >= 15 * 24 / interval(m) && c.count <= 128 && c.step === interval(m) &&
+    c.count >= 7 * 24 / interval(m) && c.count <= 7 * 24 / interval(m) + 8 && c.step === interval(m) &&
     c.missing === -32768 && Array.isArray(c.fields) &&
     JSON.stringify(c.fields) === JSON.stringify(fieldsFor(m)) &&
     /^[a-f0-9]{64}$/.test(c.sha256) && c.file === m + '-' + c.sha256.slice(0, 16) + '.bin'
@@ -72,7 +72,7 @@ function describe(row) {
   if (!row) return 'Data belum tersedia'
   return row.description || (row[5] == null ? 'Tanpa ikon' : weather(row[5]))
 }
-function sourceName() { return preferPoint ? 'API titik' : 'Grid peta' }
+function sourceName() { return worldMode() ? (!rows[step]?'Grid belum tersedia':'Grid ' + (rows[step].resolution===.25?'0,25°':'1°')) : preferPoint ? 'API titik' : 'Grid peta' }
 function selectedRow(t) {
   return preferPoint ? sample(model, t) : gridRow(selected, t, grid)
 }

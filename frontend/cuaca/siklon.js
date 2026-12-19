@@ -64,7 +64,7 @@ window.cycloneLayer = (() => {
     count.title=summary(st)
     const status=summary(st)+(enabled&&!following?' Layer dijeda karena timeline bukan Kini.':'')
     if ($('cyclone-status').textContent!==status) $('cyclone-status').textContent=status
-    $('cyclone-domain').hidden=!cycloneView
+    $('cyclone-domain').hidden=!cycloneView||worldMode()
     const systems=visible?st.systems:[]
     const next=JSON.stringify(systems)
     if (next!==key) {
@@ -84,7 +84,7 @@ window.cycloneLayer = (() => {
     for (const [s,b] of buttons) {
       const x=xpos(s.lon),y=ypos(s.lat)
       b.hidden=!w||!h||x<20||x>w-20||y<20||y>h-20||
-        (!cycloneView && (s.lat<S||s.lat>T||s.lon<W||s.lon>E))
+        (!worldMode() && !cycloneView && (s.lat<S||s.lat>T||s.lon<W||s.lon>E))
       b.style.left=x+'px'; b.style.top=y+'px'
     }
   }
@@ -92,7 +92,7 @@ window.cycloneLayer = (() => {
     $('modal').close()
     enabled=true
     if (!following) go(nearest(Date.now()),true)
-    cycloneView=true; z=s?3:1; lat=s?s.lat:0; lon=s?s.lon:115
+    if(worldMode()){z=s?5:1;lat=s?s.lat:0;lon=s?s.lon:0}else{cycloneView=true; z=s?3:1; lat=s?s.lat:0; lon=s?s.lon:115}
     window.bmkgNowcast?.clearFocus()
     paint()
   }
@@ -166,7 +166,7 @@ window.cycloneLayer = (() => {
   toggle.onclick=()=>{
     if(enabled&&!following){ go(nearest(Date.now()),true) }
     else { enabled=!enabled; if(enabled&&!following) go(nearest(Date.now()),true) }
-    if(enabled && state().systems.some(s=>s.lon<W||s.lon>E||s.lat<S||s.lat>T) && !cycloneView) {
+    if(enabled && !worldMode() && state().systems.some(s=>s.lon<W||s.lon>E||s.lat<S||s.lat>T) && !cycloneView) {
       cycloneView=true; z=1; lon=115; lat=0
     }
     draw(); paint()

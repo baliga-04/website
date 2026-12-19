@@ -13,6 +13,8 @@ __pycache__/
 .venv/
 venv/
 
-# Publikasi 15 tanggal, dibangun ulang oleh GitHub Actions.
+# Publikasi 7 tanggal, dibangun ulang oleh GitHub Actions.
 /_site/
 /frontend/rolling-data/
+
+/frontend/global-data/

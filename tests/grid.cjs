@@ -72,7 +72,7 @@ assert.equal(compareAt('aifs',t-3*H,x=>three.get(x)),null)
 assert.equal(bmkgTime({utc_datetime:'2026-12-18 00:00:00'},7),t)
 assert.equal(bmkgTime({local_datetime:'2026-12-18 09:00:00'},9),t)
 assert.ok(Number.isNaN(bmkgTime({local_datetime:'2026-02-31 00:00:00'},7)))
-const meta = {first:0,run:0,count:121,step:3,cycleEnd:90000,missing:-32768,
+const meta = {first:0,run:0,count:57,step:3,cycleEnd:90000,missing:-32768,
   fields:fieldsFor('gfs'),sha256:'a'.repeat(64),file:'gfs-aaaaaaaaaaaaaaaa.bin'}
 assert.ok(validMeta('gfs',meta,100))
 assert.ok(!validMeta('gfs',{...meta,fields:meta.fields.slice().reverse()},100))
@@ -101,7 +101,7 @@ for(const z of [7,8,9]) {
   assert.equal(mid(t),t-z*H)
   for(model of ['gfs','ifs','aifs']) {
     period()
-    assert.equal(times.length,15*24/interval())
+    assert.equal(times.length,7*24/interval())
     assert.ok(times.every(x=>x%(interval()*H)===0))
   }
 }

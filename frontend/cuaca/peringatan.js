@@ -7,7 +7,7 @@ window.bmkgNowcast = (() => {
   const button = $('warnings'), tag = $('alert-layer')
   const toggle = $('bmkg-layer'), hint = $('bmkg-layer-info')
   const pref = 'itera.bmkg.nasional'
-  const shapes = new WeakMap()
+  const shapes = new WeakMap(), globalShapes = new WeakMap(), dissolved = new WeakMap()
   let enabled = true
   try { enabled = localStorage.getItem(pref) !== 'off' } catch { /* mode privat */ }
   const minute = 60000
@@ -241,6 +241,7 @@ window.bmkgNowcast = (() => {
     const status = loading ? 'Memuat data BMKG' : stale ? 'Status belum tersedia' :
       hits.length ? hits.length + ' peringatan aktif mencakup titik ini' :
       incomplete ? 'Cakupan titik belum dapat dipastikan' :
+      worldMode() && !zoneAt(selected.lat,selected.lon) ? 'BMKG hanya mencakup Indonesia, bukan peringatan setempat di luar negeri' :
       'Titik ini tidak tercakup dalam poligon aktif yang dimuat'
     button.dataset.state = hits.length ? 'hit' : stale || incomplete ? 'unknown' : current.length ? 'active' : 'empty'
     button.querySelector('b').textContent = hits.length || count
@@ -251,7 +252,7 @@ window.bmkgNowcast = (() => {
     if (!panel) return
     const scroll = panel.scrollTop
     const opened = new Set([...panel.querySelectorAll('details[open]')].map(d => d.dataset.key))
-    const localZone = selected.offset
+    const localZone = worldMode()?0:selected.offset
     const loc = '<div class="warn-place' + (hits.length ? ' warn-hit' : '') + '">' +
       '<strong>' + esc(selected.name) + '</strong><div>' + esc(status) + '</div></div>'
     const issue = stale ? (loading ? '' : '<p class="warn-missing">Peringatan terkini belum dapat diperiksa. Buka laman resmi BMKG atau coba lagi.</p>') :
@@ -411,7 +412,7 @@ window.bmkgNowcast = (() => {
         stop()
         if (batch !== records) return
         data.forEach((rings,i) => {
-          if (rings?.length) shape(batch[i]).outline = pathFor(rings)
+          if (rings?.length) {dissolved.set(batch[i],rings);shapes.delete(batch[i]);globalShapes.delete(batch[i])}
         })
         terrain()
       }
@@ -431,7 +432,8 @@ window.bmkgNowcast = (() => {
 
   // Hitung proyeksi satu kali per rilis. Zoom dan pan memakai transformasi yang sama dengan peta.
   function shape(a) {
-    if (shapes.has(a)) return shapes.get(a)
+    const store=worldMode()?globalShapes:shapes
+    if (store.has(a)) return store.get(a)
     let west=180, east=-180, south=Infinity, north=-Infinity
     for (const ring of a.rings) {
       for (const [x,lat] of ring) {
@@ -441,8 +443,8 @@ window.bmkgNowcast = (() => {
       }
     }
     const path = pathFor(a.rings)
-    const result = {path,outline:path,west,east,south,north}
-    shapes.set(a,result)
+    const result = {path,outline:dissolved.has(a)?pathFor(dissolved.get(a)):path,west,east,south,north}
+    store.set(a,result)
     return result
   }
 

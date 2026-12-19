@@ -1,0 +1,3 @@
+#world-view{font-size:20px;font-weight:800;line-height:1}
+#world-view[aria-pressed=true]{background:#0d6ab0;color:white}
+#world-view:focus-visible{outline:2px solid #ffce59;outline-offset:2px}

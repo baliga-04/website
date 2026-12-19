@@ -165,9 +165,10 @@ function glyph(c, h, description) {
 const H = 3600000,
   D = 24 * H,
   rad = Math.PI / 180
-const MODELS = { gfs: 'GFS', ifs: 'ECMWF IFS', aifs: 'ECMWF AIFS' }
+const MODELS = { gfs: 'GFS', ifs: 'ECMWF IFS', aifs: 'ECMWF AIFS', world: 'GFS Global' }
+const REGIONAL_MODELS = ['gfs','ifs','aifs']
 const SOURCE = { gfs: 'gfs_global', ifs: 'ecmwf_ifs025', aifs: 'ecmwf_aifs025_single' }
-const ZONES = { 7: 'WIB', 8: 'WITA', 9: 'WIT' }
+const ZONES = { 0: 'UTC', 7: 'WIB', 8: 'WITA', 9: 'WIT' }
 const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 const remote = 'https://baliga-04.github.io/website/rolling-data/'
 const nx = 225,
@@ -177,6 +178,11 @@ const nx = 225,
   S = -16,
   E = 146,
   T = 12
+const WORLD_FIELDS = ['temperature_2m','precipitation','relative_humidity_2m','wind_u_component_10m','wind_v_component_10m','cloud_cover','pressure_msl','shortwave_radiation']
+const WORLD = {west:-180,south:-90,east:180,north:90,nx:361,ny:181,res:1}
+const NATIONAL = {west:W,south:S,east:E,north:T,nx,ny,res:.25}
+const shapeOf = (key) => key==='world'?WORLD:NATIONAL
+const worldMode = () => model==='world'
 const samples = new Map()
 let indexData,
   sourceBase,
@@ -201,9 +207,10 @@ let times = [],
   pointRev = 0,
   gridRev = 0
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';')
-const zone = () => ZONES[selected.offset],
-  interval = (m = model) => (m === 'aifs' ? 6 : 3)
-const shift = (t) => new Date(t + selected.offset * H)
+const zone = () => worldMode() ? 'UTC' : ZONES[selected.offset],
+  interval = (m = model) => (m === 'aifs' || m === 'world' ? 6 : 3)
+const timeOffset = () => worldMode() ? 0 : selected.offset
+const shift = (t) => new Date(t + timeOffset() * H)
 const day = (t) =>
   shift(t).toLocaleDateString('id-ID', {
     timeZone: 'UTC',
@@ -214,7 +221,7 @@ const day = (t) =>
 const clock = (t) => shift(t).toISOString().slice(11, 16).replace(':', '.')
 const stamp = (t) => day(t) + ' · ' + clock(t) + ' ' + zone()
 const nearest = (t) => times.reduce((a, v, i) => (Math.abs(v - t) < Math.abs(times[a] - t) ? i : a), 0)
-const mid = (t) => Math.floor((t + selected.offset * H) / D) * D - selected.offset * H
+const mid = (t) => Math.floor((t + timeOffset() * H) / D) * D - timeOffset() * H
 let msgTimer
 function toast(text) {
   clearTimeout(msgTimer)
@@ -232,14 +239,14 @@ async function catalog() {
     try {
       const info = await getJSON(base + 'index.json', 15000)
       if (
-        info.version !== 2 ||
+        info.version !== 3 ||
         info.width !== nx ||
         info.height !== ny ||
         String(info.bounds) !== '90,-16,146,12' ||
         !Number.isFinite(info.built)
       )
         throw Error('Katalog rusak')
-      for (const m in MODELS) {
+      for (const m of REGIONAL_MODELS) {
         const c = info.models[m]
         if (!validMeta(m, c, info.built)) throw Error('Model tidak lengkap')
       }
@@ -250,9 +257,30 @@ async function catalog() {
   }
   throw Error('Belum ada publikasi grid')
 }
+function validWorldMeta(c) {
+  return c && c.version===2 && c.source==='NOAA GFS' && c.width===361 && c.height===181 &&
+    String(c.bounds)==='-180,-90,180,90' && c.step===6 && c.count===28 && c.missing===-32768 &&
+    [c.built,c.run,c.first,c.cycleEnd].every(Number.isSafeInteger) &&
+    c.run<=c.built && c.built-c.run<30*3600 && c.run%21600===0 &&
+    c.first===Math.floor(c.built/86400)*86400-3*86400 &&
+    c.cycleEnd===c.first+28*21600 && JSON.stringify(c.fields)===JSON.stringify(WORLD_FIELDS) &&
+    /^[a-f0-9]{64}$/.test(c.sha256) && c.file==='world-'+c.sha256.slice(0,16)+'.bin' &&
+    c.resolution===.25 && c.tileCells===61 && c.tileSize===15 && c.overviewMethod==='sample-exact-node' &&
+    Array.isArray(c.days) && c.days.length===7 && c.days.every((d,i)=>d && d.first===c.first+i*86400 &&
+      Array.isArray(d.hashes) && d.hashes.length===288 && d.hashes.every(h=>typeof h==='string' && /^[a-f0-9]{64}$/.test(h)))
+}
+async function worldCatalog() {
+  const bases=local?['global-data/','https://baliga-04.github.io/website/global-data/']:['global-data/']
+  for(const base of bases) try {
+    const info=await getJSON(base+'index.json',15000)
+    if(!validWorldMeta(info)) throw Error('Katalog global rusak')
+    return {info,base}
+  } catch(e){console.warn('Katalog global',base,e.message)}
+  throw Error('Belum ada paket GFS global')
+}
 async function fetchGrid(m, meta, base) {
-  if (grid?.meta.file === meta.file) return grid
-  const r = await fetch(base + meta.file, { signal: AbortSignal.timeout(90000) })
+  if (grid?.meta.file === meta.file && (m!=='world' || grid.meta.built===meta.built)) return grid
+  const r = await fetch(base + meta.file, { signal: AbortSignal.timeout(90000), ...(m==='world'?{cache:'no-store'}:{}) })
   if (!r.ok) throw Error('Grid belum tersedia')
   const bytes = await r.arrayBuffer()
   if (crypto.subtle) {
@@ -264,13 +292,15 @@ async function fetchGrid(m, meta, base) {
   const buf = await new Response(
     new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
   ).arrayBuffer()
-  if (buf.byteLength !== meta.count * N * meta.fields.length * 2) throw Error('Ukuran grid tidak cocok')
-  return { key: m, meta, values: new Int16Array(buf) }
+  const g=shapeOf(m)
+  if (buf.byteLength !== meta.count * g.nx * g.ny * meta.fields.length * 2) throw Error('Ukuran grid tidak cocok')
+  return { key: m, meta, base, values: new Int16Array(buf) }
 }
 function offset(t, data = grid) {
   if (!data) return -1
   const i = (t - data.meta.first * 1000) / (H * data.meta.step)
-  return Number.isInteger(i) && i >= 0 && i < data.meta.count ? i * N : -1
+  const g=data.shape||shapeOf(data.key)
+  return Number.isInteger(i) && i >= 0 && i < data.meta.count ? i * g.nx * g.ny : -1
 }
 function fieldIndex(name) {
   return grid?.meta.fields ? grid.meta.fields.indexOf(name) : -1
@@ -281,9 +311,14 @@ function gridValue(name, raw) {
   return checked(name, raw / (FIELD_SCALE[name] || 10)) ?? NaN
 }
 function fromGrid(p, t, data = grid) {
+  if (data?.key==='world' && data===grid && typeof weatherTileAt==='function') {
+    const fine=weatherTileAt(p,t)
+    if(fine) return fromGrid(p,t,fine)
+  }
   const o = offset(t, data)
   if (o < 0) return null
-  const gx = (p.lon - W) * 4, gy = (p.lat - S) * 4
+  const {west,south,res,nx,ny}=data.shape||shapeOf(data.key), N=nx*ny
+  const gx = (p.lon - west) / res, gy = (p.lat - south) / res
   if (!Number.isFinite(gx) || !Number.isFinite(gy) ||
       gx < 0 || gy < 0 || gx > nx - 1 || gy > ny - 1) return null
   const x = Math.min(nx - 2, Math.floor(gx)), y = Math.min(ny - 2, Math.floor(gy))
@@ -299,7 +334,7 @@ function fromGrid(p, t, data = grid) {
   }
   const u = at('wind_u_component_10m'),
     v = at('wind_v_component_10m')
-  return [
+  const row = [
     at('temperature_2m'),
     at('precipitation'),
     at('relative_humidity_2m'),
@@ -312,12 +347,14 @@ function fromGrid(p, t, data = grid) {
     at('cape'),
     at('convective_inhibition'),
   ]
+  if(data.key==='world'||data.key==='worldTile') row.resolution=data.shape?.res||1
+  return row
 }
 function period() {
-  const start = mid(Date.now()) - 7 * D,
+  const start = mid(Date.now()) - 3 * D,
     unit = interval() * H
   times = []
-  for (let t = Math.ceil(start / unit) * unit; t < start + 15 * D; t += unit) times.push(t)
+  for (let t = Math.ceil(start / unit) * unit; t < start + 7 * D; t += unit) times.push(t)
 }
 const pointFields = [
   'temperature_2m',
@@ -345,8 +382,8 @@ async function atPoint(p) {
   const q = new URLSearchParams({
     ...coords,
     timezone: 'GMT',
-    past_days: 8,
-    forecast_days: 9,
+    past_days: 4,
+    forecast_days: 5,
     models: Object.values(SOURCE).join(','),
     hourly: pointFields.join(','),
   })
@@ -378,7 +415,7 @@ async function loadPoint(background = false) {
     point = null
     refreshRows()
   }
-  if (!preferPoint) return
+  if (!preferPoint || worldMode()) return
   try {
     const result = await atPoint(p)
     if (id !== pointRev) return
@@ -393,6 +430,22 @@ async function loadPoint(background = false) {
 async function loadMap(update = false) {
   const id = ++gridRev,
     m = model
+  if (m==='world') {
+    try {
+      const {info,base}=await worldCatalog()
+      if(id!==gridRev)return
+      const next=await fetchGrid(m,info,base)
+      if(id!==gridRev)return
+      grid=next
+      if ($('message').textContent.startsWith('Grid global belum terbit')) $('message').hidden=true
+    } catch(e){
+      if(id!==gridRev)return
+      if(grid?.key!=='world')grid=null
+      toast(grid?'Pembaruan global tertunda. Paket terakhir ditampilkan.':'Grid global belum terbit. Peta dasar dunia tetap tersedia.')
+    }
+    refreshRows()
+    return
+  }
   try {
     if (!update && indexData) {
       let next

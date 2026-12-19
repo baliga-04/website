@@ -1,6 +1,6 @@
 # Peta Cuaca Indonesia | ITERA
 
-Panduan ini berlaku untuk versi peta 15 hari. Halaman baru memuat frontend/cuaca dan memakai backend/rolling.py melalui GitHub Actions.
+Panduan ini berlaku untuk versi peta 7 hari. Halaman baru memuat frontend/cuaca dan memakai backend/rolling.py melalui GitHub Actions.
 
 ## Peringatan dini cuaca BMKG
 
@@ -18,6 +18,19 @@ Panduan ini berlaku untuk versi peta 15 hari. Halaman baru memuat frontend/cuaca
 - Untuk pengujian lokal jalankan ulang `python3 dev_server.py 8090` dari akar repositori. Server meneruskan permintaan XML BMKG tanpa paket Python tambahan. Di GitHub Pages peramban mengakses BMKG langsung sehingga akses bergantung pada kebijakan lintas asal BMKG. Peringatan berjalan terpisah dari jadwal pembuatan grid.
 - Uji opsional dengan Python 3.10+ dan Chromium. Jalankan `python3 -m pip install playwright`, `python3 -m playwright install chromium` lalu `python3 tests/test_peringatan.py -v`. Pengujian ini memakai XML sintetis tanpa menghubungi BMKG.
 
+## Peta cuaca global — weather tiles 0,25°
+
+- Tombol **🌐** atau pilihan **GFS Global (0,25°)** membuka peta dunia (proyeksi equirectangular termasuk kedua kutub). Tombol **ID** kembali ke Indonesia, dengan model GFS/IFS/AIFS pada grid keluaran 0,25° dan zona WIB/WITA/WIT.
+- Global: 7 tanggal UTC (3 lalu, hari ini, 3 mendatang), 28 frame per 6 jam. Regional: 7 tanggal di zona pilihan, 56 kolom GFS/IFS atau 28 AIFS, dengan beberapa frame ekstra pada paket untuk tiga zona Indonesia. Beralih mode mempertahankan waktu UTC terdekat.
+- NOAA GFS native 0,25° menyediakan suhu dan RH 2 m, U/V 10 m, awan total, MSLP, hujan akumulasi 6 jam, dan radiasi rata-rata 6 jam. CAPE/CIN tetap hanya pada model regional yang mendukungnya.
+- Unduh hanya message GRIB yang dibutuhkan dari `pgrb2.0p25` NOAA AWS melalui HTTP Range. Riwayat adalah prakiraan +6 jam dari siklus sebelumnya, bukan observasi. Prakiraan menggunakan satu siklus lengkap; hujan/radiasi berakhir pada waktu terpilih. Verifikasi scan, grid, satuan, interval dan rentang sebelum kompresi.
+- Grid 1° overview berasal dari titik simpul yang berimpit dengan native 0,25°, bukan rata-rata area dan bukan model tersendiri. Pada zoom ≥4, browser memuat tile numerik 15° × 15° (61 × 61 titik, overlap satu titik) untuk area terlihat dan deret tujuh hari pada titik pilihan. Per tile per hari berisi empat frame, delapan bidang; 288 × 7 = 2016 tile-hari. Katalog memuat SHA-256 tiap tile. Unduhan dibatasi enam paralel; cache RAM terbatas. Saat tile belum siap, overview 1° tetap tampil; status dan ringkasan menunjukkan resolusi yang tersedia. Grafik dapat memakai resolusi campuran sementara, sampai tile titik lengkap. Tidak menginterpolasi data menjadi resolusi yang lebih halus dari model.
+- Backend membangun per empat frame agar RAM terkendali. Setiap hasil tile dan overview divalidasi kembali: hash, dimensi, rentang fisik, overlap, dateline, kesamaan titik simpul serta jumlah berkas. Katalog dan nama berbasis hash mencegah pencampuran versi. Batas tambahan global 350 MB, batas total situs 755 MB.
+- Workflow **Perbarui data** pada `fitur/weather-tiles` menguji seluruh pipeline dengan data aktual tetapi tidak menerbitkan Pages. Ringkasan Actions menampilkan jumlah frame/tile-hari dan MB paket; log melaporkan durasi per hari. Uji sintetis Chromium memeriksa perpindahan resolusi dan regresi BMKG/siklon. Build gagal jika salah satu grid atau validasi gagal; Pages lama tetap tersedia. Artefak uji **opsional** melalui Run workflow → preview_artifact, retensi 1 hari; tidak perlu mengunduh data ke laptop.
+- Publikasi hanya dari main. Setiap deployment sukses mengganti snapshot lama; tidak menyimpan tile atau GRIB dalam commit Git. Browser lokal hanya akan mendapatkan paket baru setelah format baru terbit di Pages (atau pengguna sengaja menyediakan artefak uji). Jangan mengunduh paket jika ruang laptop terbatas.
+- Sumber NOAA: [GFS](https://vlab.noaa.gov/web/gfs/products). Batas negara [Natural Earth 1:110m](https://www.naturalearthdata.com/about/terms-of-use/) public domain. Cakupan BMKG dan JTWC tidak berubah.
+- Uji manual tanpa data: `node tests/grid.cjs`, `node tests/global.cjs`, `python3 -m unittest backend.test_rolling -v`, `python3 -m unittest discover -s tests -p test_global_grid.py -v`. Browser: `python3 -m unittest discover -s tests -p test_global_browser.py -v` setelah memasang Playwright dan Chromium. Fixture sintetis tidak pernah dipublikasikan.
+
 ## Siklon dan gangguan tropis (JTWC)
 
 - **Siklon kini** adalah layer terpisah, nonaktif secara bawaan. Tombol 🌀 membuka daftar sistem terkini tanpa perlu mengaktifkan layer. Ketuk simbol atau baris sistem untuk melihat posisi, angin maksimum (rerata 1 menit), tekanan minimum, potensi perkembangan 24 jam, dan waktu data jika tersedia. Nilai yang tidak tersedia tidak ditebak. Waktu ditampilkan sebagai WIB dan/atau UTC, bukan waktu lokal pusat siklon.
@@ -32,7 +45,7 @@ Panduan ini berlaku untuk versi peta 15 hari. Halaman baru memuat frontend/cuaca
 
 - Cari desa, kelurahan atau kota. Ketik nama wilayah induk jika ada beberapa nama yang sama. Pilih desa untuk membuka prakiraan BMKG dari Detail. Nama wilayah memakai daftar 2025 dari Cahya DSN. Beberapa kode mungkin belum memiliki koordinat di layanan BMKG.
 - Pilih GFS atau ECMWF IFS untuk langkah 3 jam, ECMWF AIFS untuk 6 jam. Pilih angin, hujan, suhu, kelembapan relatif, awan, MSLP, radiasi, CAPE atau |CIN| sesuai ketersediaan model. Tombol ID mengembalikan cakupan Indonesia. Klik nama kota untuk membuka ringkasannya.
-- Rentang waktu mengikuti lokasi yang dipilih. Tujuh tanggal sebelum hari ini, hari ini dan tujuh tanggal berikutnya menghasilkan 120 atau 60 kolom. Seret penggeser, pilih kolom tabel atau tekan putar. Tombol Kini kembali mengikuti waktu model terdekat.
+- Rentang waktu mengikuti lokasi yang dipilih. Tiga tanggal sebelum hari ini, hari ini dan tiga tanggal berikutnya menghasilkan 56 atau 28 kolom. Seret penggeser, pilih kolom tabel atau tekan putar. Tombol Kini kembali mengikuti waktu model terdekat.
 - Riwayat menunjukkan keluaran model yang tersedia untuk jam lampau. Estimasi kini menggunakan jam model terdekat. Keduanya tidak menunjukkan pengukuran stasiun. Untuk reanalisis gunakan Detail lalu ERA5. Data ini biasanya tertunda beberapa hari. Prakiraan BMKG dibatasi periode sumber.
 - Suhu dan kelembapan relatif mewakili 2 m, angin 10 m. Hujan dalam mm adalah akumulasi selama interval yang berakhir pada jam tertera. Bandingkan model memakai enam jam yang sama. Tutupan awan AIFS ditaksir dari tiga lapisan dengan asumsi tumpang tindih acak.
 - Tombol **Grid peta** di ringkasan membuka pilihan sumber untuk pin, tabel, ringkasan, meteogram dan perbandingan. Grid 0,25° memakai interpolasi bilinear. Pilihan **API titik** memakai deret per jam dari Open-Meteo dan bisa berbeda karena lokasi sel, elevasi atau siklus. Warna peta, kursor dan nama kota selalu mengikuti grid. Jika parameter pilihan tidak ada di API, pin yang masih memiliki data grid diberi label Grid. BMKG dan ERA5 tetap terpisah.
@@ -44,13 +57,13 @@ Panduan ini berlaku untuk versi peta 15 hari. Halaman baru memuat frontend/cuaca
 
 ## Pembaruan dan penyimpanan
 
-1. Di Settings → Pages, pilih GitHub Actions. Cabang perbaikan/presisi-cuaca menjalankan uji, pengambilan data dan verifikasi tanpa mengubah situs publik. Publikasi hanya berjalan di main.
-2. Workflow Perbarui data berjalan saat push ke kedua cabang, lewat Run workflow atau dengan jadwal 00.15, 06.15, 12.15 dan 18.15 WIB di cabang utama. Jadwal dapat terlambat. Browser memeriksa ulang saat tab aktif kembali dan setiap 15 menit selama terbuka.
-3. Runner membaca bagian data wilayah Indonesia dari arsip Open-Meteo di AWS. Input berupa GFS global NCEP, IFS 0,25° dan AIFS Single. Sampel GFS memakai sel terdekat ke grid keluaran. Setiap eksekusi membangun paket baru dari sumber, termasuk riwayat, sehingga tidak perlu menunggu tujuh hari setelah pemasangan.
-4. Paket berisi gabungan waktu yang dibutuhkan WIB, WITA dan WIT. Web menyaring 15 tanggal sesuai zona. Sesaat setelah tengah malam, ujung prakiraan baru bisa belum ada di peta sampai publikasi berikutnya. Tidak ada pengisian dengan angka buatan.
+1. Di Settings → Pages, pilih GitHub Actions. Cabang fitur/weather-tiles menjalankan uji, pengambilan data dan verifikasi tanpa mengubah situs publik. Publikasi hanya berjalan di main.
+2. Workflow Perbarui data berjalan saat push ke cabang yang dikonfigurasi, lewat Run workflow atau dengan jadwal 00.15, 06.15, 12.15 dan 18.15 WIB di cabang utama. Jadwal dapat terlambat. Browser memeriksa ulang saat tab aktif kembali dan setiap 15 menit selama terbuka.
+3. Runner membaca bagian data wilayah Indonesia dari arsip Open-Meteo di AWS. Input berupa GFS global NCEP, IFS 0,25° dan AIFS Single. Sampel GFS memakai sel terdekat ke grid keluaran. Setiap eksekusi membangun paket baru dari sumber, termasuk riwayat, sehingga tidak perlu menunggu tiga hari setelah pemasangan.
+4. Paket berisi gabungan waktu yang dibutuhkan WIB, WITA dan WIT. Web menyaring 7 tanggal sesuai zona. Sesaat setelah tengah malam, ujung prakiraan baru bisa belum ada di peta sampai publikasi berikutnya. Tidak ada pengisian dengan angka buatan.
 5. Setiap publikasi berhasil mengganti paket aktif. Grid di luar jendela keluar dari paket berikutnya. Tidak ada commit, cache Actions atau penyimpanan permanen khusus data cuaca. Artefak Pages diminta kedaluwarsa setelah 1 hari. Pengaturan ini tidak menghapus riwayat Git, cache lama atau log dari workflow sebelumnya.
 6. Jika salah satu model belum lengkap, terlalu lama atau berubah saat pembacaan, build berhenti sebelum deploy. Versi terakhir tetap tersedia dan bisa menampilkan peringatan siklus lama. Buka Actions → Perbarui data → eksekusi terakhir. Periksa langkah yang gagal dan ulangi saat sumber sudah siap. Layanan publik eksternal dapat membatasi permintaan.
-7. Situs memakai browser modern dengan DecompressionStream dan akses internet. Browser memuat satu berkas grid terkompresi untuk model yang dipilih. Pergantian model dapat menambah pemakaian kuota. Pencarian desa mengirim kode wilayah ke BMKG. Pilihan API titik dan tab ERA5 mengirim koordinat ke Open-Meteo.
+7. Situs memakai browser modern dengan DecompressionStream dan akses internet. Browser memuat satu grid terkompresi untuk model regional/overview global, lalu tile global sesuai zoom. Pergantian model dapat menambah pemakaian kuota. Pencarian desa mengirim kode wilayah ke BMKG. Pilihan API titik dan tab ERA5 mengirim koordinat ke Open-Meteo.
 
 ## Pengujian
 

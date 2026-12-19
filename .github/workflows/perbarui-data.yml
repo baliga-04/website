@@ -1,10 +1,15 @@
 name: Perbarui data
 on:
   push:
-    branches: [main, 'perbaikan/presisi-cuaca']
+    branches: [main, 'perbaikan/presisi-cuaca', 'perbaikan/tahap-1', 'fitur/weather-tiles']
   schedule:
     - cron: "15 5,11,17,23 * * *"
   workflow_dispatch:
+    inputs:
+      preview_artifact:
+        description: Simpan paket uji selama satu hari (opsional, tidak perlu diunduh)
+        type: boolean
+        default: false
 
 # Cabang fitur hanya menguji. Data cuaca tidak masuk Git atau cache Actions.
 permissions:
@@ -15,9 +20,9 @@ concurrency:
 
 jobs:
   masak:
-    name: Uji dan siapkan peta Indonesia
+    name: Uji dan siapkan peta Indonesia dan global
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,18 +30,57 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install --no-cache-dir -r backend/requirements-rolling.txt
+      - run: python -m pip install --no-cache-dir -r backend/requirements-rolling.txt -r backend/requirements-global.txt
       - name: Periksa kode dan jendela waktu
         run: |
           for f in frontend/cuaca/*.js; do node --check "$f"; done
           python -m unittest backend.test_rolling -v
           node tests/grid.cjs
-      - name: Susun ulang data GFS, IFS dan AIFS
-        run: python -m backend.rolling
+          node tests/global.cjs
+          python -m unittest discover -s tests -p test_global_grid.py -v
+          python -m unittest discover -s tests -p test_siklon.py -v
+      - name: Uji browser Chromium (fixture sintetis)
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python -m unittest discover -s tests -p test_global_browser.py -v
+          python -m unittest discover -s tests -p test_peringatan.py -v
+          python -m unittest discover -s tests -p test_siklon_browser.py -v
+      - name: Tetapkan waktu acuan UTC
+        run: echo "BUILD_NOW=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Susun ulang data GFS, IFS dan AIFS (7 hari)
+        run: time python -m backend.rolling "$BUILD_NOW"
       - name: Verifikasi berkas dan tampilkan ukuran
         run: |
           python -m backend.verify
           du -sh _site _site/rolling-data/*.bin
+      - name: Susun tiles GFS global 0,25 derajat (28 frame)
+        timeout-minutes: 40
+        run: time python -m backend.global_grid --now "$BUILD_NOW"
+      - name: Validasi snapshot dan batas ukuran
+        run: |
+          python -m backend.global_grid --verify
+          python - <<'PYVERIFY'
+          import json, os
+          from pathlib import Path
+          root=Path('_site')
+          regional=json.loads((root/'rolling-data/index.json').read_text())
+          world=json.loads((root/'global-data/index.json').read_text())
+          assert regional['built']==world['built']==int(os.environ['BUILD_NOW'])
+          size=sum(p.stat().st_size for p in root.rglob('*') if p.is_file())
+          global_size=sum(p.stat().st_size for p in (root/'global-data').rglob('*') if p.is_file())
+          assert size<=755_000_000, f'Paket terlalu besar: {size}'
+          summary=f"### Validasi Weather Tiles\n- Frame global: {world['count']}\n- Tile-hari: {sum(len(d['hashes']) for d in world['days'])}\n- Data global: {global_size/1e6:.2f} MB\n- Seluruh situs: {size/1e6:.2f} MB\n- Verifikasi: lulus\n"
+          print(summary)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(summary)
+          PYVERIFY
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.preview_artifact
+        with:
+          name: preview-cuaca-7-hari
+          path: _site
+          retention-days: 1
+          compression-level: 0
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:

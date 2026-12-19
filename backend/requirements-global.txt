@@ -1,0 +1,2 @@
+# Dipasang hanya di runner Actions. Server lokal tidak membutuhkan ecCodes.
+eccodes>=2.43,<3
