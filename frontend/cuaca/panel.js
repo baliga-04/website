@@ -9,7 +9,7 @@ function table() {
     if (!(i % perDay))
       out += '<div class="day"><div class="date"><span>' + day(at) + '</span></div><div class="slots">'
     const [t, r, q, s, d, c] = v || []
-    const state = !v ? 'Data belum tersedia' : c == null ? 'Grid model' : weather(c)
+    const state = describe(v)
     out +=
       '<button class="slot" data-t="' +
       i +
@@ -26,9 +26,9 @@ function table() {
       '</div><div class="symbol" title="' +
       state +
       '">' +
-      glyph(c, shift(at).getUTCHours()) +
+      glyph(c, shift(at).getUTCHours(), state) +
       '</div><div class="degree">' +
-      (v ? Math.round(t) + '°' : '–') +
+      (Number.isFinite(t) ? num(t) + '°' : '–') +
       '</div><div class="rain" style="--bar:' +
       Math.min(100, (r || 0) * 10) +
       '%">' +
@@ -65,42 +65,34 @@ function reveal() {
 }
 let preferPoint = false
 function refreshRows() {
-  rows = times.map((t) => {
-    const cell = fromGrid(selected, t), api = sample(model, t)
-    if (!cell || (preferPoint && api)) return api
-    // Ikon deskriptif tetap dari API. Semua angka dalam satu baris dari grid.
-    cell[5] = api?.[5] ?? null
-    cell.isGrid = true
-    return cell
-  })
+  rows = times.map(selectedRow)
   table()
   show(step)
+  const active = $('modal').open && $('tabs')?.querySelector('[aria-pressed=true]')?.dataset.tab
+  if (active === 'graph' || active === 'compare') details(active)
 }
 function show(s) {
   step = s
   const t = times[step],
     v = rows[step],
-    c = v?.[5],
-    pointOK = v && !v.isGrid
+    c = v?.[5]
+  const z = zone() + (selected.uncertain ? ' ?' : selected.manual ? ' •' : '')
   $('summary').innerHTML =
-    '<div><h2>' +
-    esc(selected.name) +
-    '</h2><p>' +
-    esc(selected.path) +
-    '</p></div><div class="temp">' +
-    (c == null ? '' : glyph(c, shift(t).getUTCHours())) +
-    (v ? Math.round(v[0]) + '°C' : '–') +
-    '</div><strong>' +
-    (c != null ? weather(c) : v ? 'Nilai grid' : 'Menunggu data') +
-    '</strong><small>' +
-    MODELS[model] +
-    ' · ' +
-    (pointOK ? 'API titik' : v ? 'Grid peta' : '–') +
-    '</small>'
+    '<div><h2>' + esc(selected.name) + '</h2><p>' + esc(selected.path) + '</p>' +
+    '<div class="source-tools"><button id="source" title="Pilih sumber angka" aria-label="Pilih sumber angka, ' +
+    sourceName() + '">' + sourceName() + ' ▾</button>' +
+    (selected.custom ? '<button id="changeZone" aria-label="Atur zona waktu">' + z + ' ▾</button>' : '') +
+    '</div></div><div class="temp">' +
+    (c == null ? '' : glyph(c, shift(t).getUTCHours(), describe(v))) +
+    (Number.isFinite(v?.[0]) ? num(v[0]) + '°C' : '–') +
+    '</div><strong>' + describe(v) + '</strong><small>' +
+    MODELS[model] + ' · ' + zone() + (selected.uncertain ? ' sementara' : selected.manual ? ' manual' : '') + '</small>'
+  $('source').onclick = () => openDialog(sourcePanel)
+  if (selected.custom) $('changeZone').onclick = () => openDialog(zonePanel)
   const now = Date.now()
   const state =
     Math.abs(t - now) <= (interval() * H) / 2 ? 'Estimasi kini' : t < now ? 'Riwayat model' : 'Prakiraan'
-  $('when').textContent = stamp(t)
+  $('when').textContent = stamp(t) + (selected.uncertain ? ' ?' : '')
   $('when').title = state
   $('time').value = step
   $('time').setAttribute('aria-valuetext', stamp(t))
@@ -137,6 +129,21 @@ function go(i, follow = false) {
   play(false)
   show(i)
 }
+function sourcePanel() {
+  const body = $('dialog-body')
+  body.innerHTML = '<h2>Sumber angka prakiraan</h2><p>Ringkasan, tabel, meteogram dan perbandingan selalu memakai pilihan yang sama. Data yang hilang ditandai –.</p>' +
+    '<div class="zone-actions"><button class="action" id="useGrid" aria-pressed="' + !preferPoint +
+    '">Grid peta</button><button class="action" id="useApi" aria-pressed="' + preferPoint +
+    '">API titik</button></div><p>Grid peta memakai interpolasi bilinear 0,25°. Panel Bandingkan mengunduh grid model lain saat dibuka.</p>' +
+    '<p>API titik dan ERA5 mengirim koordinat ke Open-Meteo. Untuk Lokasi saya, koordinat dibulatkan menjadi dua desimal. Nilainya bisa berbeda dari grid. Warna peta, kursor dan label kota selalu memakai grid. Pin menandai sumbernya. BMKG dan ERA5 ditampilkan terpisah.</p>'
+  function select(useApi) {
+    preferPoint = useApi
+    $('modal').close()
+    loadPoint()
+  }
+  $('useGrid').onclick = () => select(false)
+  $('useApi').onclick = () => select(true)
+}
 function info() {
   const meta = grid?.meta
   const text = meta
@@ -153,18 +160,15 @@ function info() {
   $('dialog-body').innerHTML =
     '<h2>Peta Cuaca Indonesia</h2><p>' +
     text +
-    '</p><p>Rentang tujuh hari terakhir, hari ini dan tujuh hari berikutnya memakai zona lokasi terpilih. Riwayat berasal dari arsip keluaran model. Estimasi kini memakai jam model terdekat, bukan observasi langsung.</p><p>Setiap kolom menunjukkan waktu akhir interval. GFS dan IFS memakai langkah 3 jam, AIFS 6 jam. Hujan adalah jumlah selama interval sebelum jam yang dipilih. Suhu dan RH di 2 m, angin di 10 m. Garis bergerak mengikuti arah angin. Tutupan awan AIFS ditaksir dari tiga lapisan.</p><p>Warna dan angka kota diambil dari grid keluaran 0,25°. Kursor, pin dan angka kota memakai interpolasi bilinear. Tabel dan grafik mengikuti grid secara bawaan. Pilih API titik untuk nilai lokal yang dapat berbeda akibat elevasi. Jika sumber pilihan tidak tersedia, sumber lain digunakan. Lihat sumber pada ringkasan. Ikon dan deskripsi cuaca serta tab perbandingan berasal dari API titik. Peta menampilkan besar hambatan |CIN|. Sel kosong pada CAPE atau radiasi dapat menandakan nilai negatif yang ditolak. Radiasi adalah fluks rata-rata dari sumber, bukan akumulasi energi. Memperbesar peta tidak menambah resolusi data.</p><p>NOAA GFS dan ECMWF IFS / AIFS melalui <a href="https://open-meteo.com/" rel="noopener" target="_blank">Open-Meteo</a> (CC BY 4.0, diolah), <a href="https://data.bmkg.go.id/prakiraan-cuaca/" target="_blank" rel="noopener">BMKG</a> untuk desa, Copernicus ERA5 untuk arsip. Relief <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen via AWS</a>. <a href="data/LISENSI-WILAYAH.txt">Lisensi wilayah</a>.</p><button class="action" id="reload">Muat ulang data</button>'
+    '</p><p>Tombol bidik meminta lokasi perangkat satu kali. Pin biru menunjukkan posisi perkiraan. Tombol ID menampilkan Indonesia. Prakiraan BMKG membutuhkan pilihan desa atau kelurahan.</p><p>Rentang tujuh hari terakhir, hari ini dan tujuh hari berikutnya memakai zona lokasi terpilih. Riwayat berasal dari arsip keluaran model. Estimasi kini memakai jam model terdekat, bukan observasi langsung.</p><p>Setiap kolom menunjukkan waktu akhir interval. GFS dan IFS memakai langkah 3 jam, AIFS 6 jam. Hujan adalah jumlah selama interval sebelum jam yang dipilih. Suhu dan RH di 2 m, angin di 10 m. Garis bergerak mengikuti arah angin. Tutupan awan AIFS ditaksir dari tiga lapisan.</p><p>Warna dan angka kota diambil dari grid keluaran 0,25°. Kursor, pin dan angka kota memakai interpolasi bilinear. Tombol sumber di ringkasan mengatur semua panel model. Ikon grid meringkas akumulasi hujan dan tutupan awan pada akhir interval. Ikon API mengikuti kode cuaca sumber. Zona titik bebas mengikuti poligon provinsi. Tanda ? berarti zona sementara dan • berarti pilihan manual. Peta menampilkan besar hambatan |CIN|. Sel kosong pada CAPE atau radiasi dapat menandakan nilai negatif yang ditolak. Radiasi adalah fluks rata-rata dari sumber, bukan akumulasi energi. Memperbesar peta tidak menambah resolusi data.</p><p>NOAA GFS dan ECMWF IFS / AIFS melalui <a href="https://open-meteo.com/" rel="noopener" target="_blank">Open-Meteo</a> (CC BY 4.0, diolah), <a href="https://data.bmkg.go.id/prakiraan-cuaca/" target="_blank" rel="noopener">BMKG</a> untuk desa, Copernicus ERA5 untuk arsip. Relief <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen via AWS</a>. <a href="data/LISENSI-WILAYAH.txt">Lisensi wilayah</a>.</p><button class="action" id="reload">Muat ulang data</button>'
   const toggle = document.createElement('button')
   toggle.className = 'action'
-  toggle.textContent = preferPoint ? 'Gunakan grid peta untuk tabel' : 'Gunakan API titik untuk tabel'
-  toggle.onclick = () => {
-    preferPoint = !preferPoint
-    $('modal').close()
-    refreshRows()
-  }
+  toggle.textContent = 'Sumber angka · ' + sourceName()
+  toggle.onclick = sourcePanel
   $('reload').before(toggle)
   $('reload').onclick = () => {
     samples.clear()
+    seriesCache.clear()
     $('modal').close()
     update()
   }
@@ -183,7 +187,7 @@ function makeTable(headers, records) {
 function chart() {
   const first = clamp(step - 4, 0, times.length - 12)
   let html =
-    '<p>Pilih satu jam untuk berpindah ke peta. Grafik mencakup 12 langkah di sekitar waktu pilihan.</p><div class="graphs">'
+    '<p><b>' + MODELS[model] + ' · ' + sourceName() + ' · ' + zone() + '</b><br>Pilih satu jam untuk berpindah ke peta. Grafik mencakup 12 langkah di sekitar waktu pilihan.</p><div class="graphs">'
   for (const [label, j, color] of [
     ['Suhu (°C)', 0, '#e69629'],
     ['Hujan (mm/' + interval() + ' jam)', 1, '#0879c9'],
@@ -191,7 +195,10 @@ function chart() {
   ]) {
     const vals = rows.slice(first, first + 12).map((v) => v?.[j])
     const valid = vals.filter(Number.isFinite)
-    if (!valid.length) return '<p>Belum ada data untuk grafik ini.</p>'
+    if (!valid.length) {
+      html += '<b>' + label + '</b><p>Data belum tersedia.</p>'
+      continue
+    }
     const low = j === 0 ? Math.floor(Math.min(...valid)) - 1 : 0,
       high = Math.max(low + 1, ...valid)
     html +=
@@ -229,6 +236,61 @@ function chart() {
   }
   return html + '</div>'
 }
+async function compareModels(result, id, p, t) {
+  const info = indexData, base = sourceBase
+  const common = t % (6 * H) === 0
+  const keys = Object.keys(MODELS)
+  const data = {}, failed = []
+  const render = () => {
+    const records = keys.map(k => {
+      const row = data[k]
+      const status = !(k in data) ? 'Memuat…' : failed.includes(k) ? 'Gagal dimuat' :
+        (k === 'aifs' && !common) ? 'Di luar jadwal' : !row ? 'Belum tersedia' :
+        preferPoint ? 'API titik' : t >= info.models[k].cycleEnd * 1000 ? 'Lintas siklus' : 'Grid peta'
+      return [MODELS[k], ...[0,1,2,3].map(j => num(row?.[j])), status]
+    })
+    result.className = 'comparison'
+    result.innerHTML =
+      '<p><b>' + stamp(t) + ' · ' + sourceName() + '</b><br>Hujan 6 jam dari ' +
+      stamp(t - 6 * H) + ' hingga ' + clock(t) + ' ' + zone() + '.</p>' +
+      makeTable(['Model','°C','mm/6 jam','RH %','km/jam','Status'], records) +
+      (!common ? '<p>AIFS tersedia setiap 6 jam. Pilih jam bersama untuk melihat ketiga model.</p>' +
+        '<button class="action" id="commonTime"></button>' : '') +
+      (failed.length ? '<p>Sebagian grid gagal dimuat. Buka lagi tab Bandingkan untuk mencoba ulang.</p>' : '') +
+      '<p>GFS dan IFS menjumlahkan dua interval 3 jam, AIFS memakai satu interval 6 jam. Angka lain berlaku pada akhir interval. Tanda – berarti data tidak lengkap.</p>'
+    if (!common) {
+      const i = nearest(t - 3 * H)
+      const j = times[i] % (6 * H) === 0 ? i : nearest(t + 3 * H)
+      const btn = $('commonTime')
+      btn.textContent = 'Pilih ' + stamp(times[j])
+      btn.onclick = () => { go(j); details('compare') }
+    }
+  }
+  if (!preferPoint && (!info || !grid)) {
+    result.textContent = 'Menunggu grid peta. Jika gagal, pilih API titik melalui tombol sumber.'
+    return
+  }
+  for (const k of keys) {
+    if (k === 'aifs' && !common) data[k] = null
+    else if (preferPoint) data[k] = compareAt(k, t, time => sample(k, time))
+    else if (k === model && grid) data[k] = compareAt(k, t, time => gridRow(p, time, grid))
+  }
+  render()
+  // Urutkan unduhan untuk membatasi memori pada ponsel.
+  for (const k of keys) {
+    if (id !== detailRev) return
+    if (k in data) continue
+    try {
+      const values = await seriesFor(k, p, info, base)
+      data[k] = compareAt(k, t, time => values.get(time))
+    } catch {
+      data[k] = null
+      failed.push(k)
+    }
+    if (id !== detailRev || p !== selected || info !== indexData) return
+    render()
+  }
+}
 async function details(tab = 'compare') {
   const id = ++detailRev,
     p = selected,
@@ -250,19 +312,7 @@ async function details(tab = 'compare') {
   const result = $('result')
   try {
     if (tab === 'compare') {
-      const at = Math.floor(t / (6 * H)) * 6 * H
-      result.innerHTML =
-        '<p>' +
-        stamp(at) +
-        ' · Waktu bersama terakhir. Hujan diakumulasikan selama enam jam untuk ketiga model.</p>' +
-        makeTable(
-          ['Model', '°C', 'mm/6 jam', 'RH %', 'km/jam'],
-          Object.keys(MODELS).map((key) => {
-            const v = sample(key, at, 6)
-            return [MODELS[key], ...[0, 1, 2, 3].map((i) => num(v?.[i]))]
-          }),
-        ) +
-        '<p>Prakiraan titik via Open-Meteo. Tanda – berarti data tidak tersedia. Selisih antarmodel tidak menunjukkan model mana yang lebih akurat.</p>'
+      await compareModels(result, id, p, t)
     } else if (tab === 'graph') {
       result.innerHTML = chart()
       result.onclick = (e) => {
@@ -283,49 +333,45 @@ async function details(tab = 'compare') {
       p.bmkg = entry
       const records = entry.cuaca
         .flat()
-        .filter((v) => v.local_datetime)
-        .sort((a, b) => a.local_datetime.localeCompare(b.local_datetime))
+        .map(v => ({...v, ms: bmkgTime(v, p.offset)}))
+        .filter(v => Number.isFinite(v.ms))
+        .sort((a, b) => a.ms - b.ms)
       if (!records.length) throw Error('Prakiraan belum ada')
       result.innerHTML =
         '<p><a href="https://www.bmkg.go.id/" target="_blank" rel="noopener">BMKG</a> · Prakiraan desa sesuai periode yang diterbitkan.</p>' +
         makeTable(
           [zone(), 'Cuaca', '°C', 'RH %', 'km/jam'],
           records.map((v) => [
-            v.local_datetime.slice(8, 10) +
-              '/' +
-              v.local_datetime.slice(5, 7) +
-              ' ' +
-              v.local_datetime.slice(11, 16),
-            v.weather_desc,
-            num(v.t),
-            num(v.hu),
-            num(v.ws),
+            stamp(v.ms),
+            v.weather_desc || '–',
+            num(checked('temperature_2m', v.t)),
+            num(checked('relative_humidity_2m', v.hu)),
+            num(checked('wind_speed_10m', v.ws)),
           ]),
         )
     } else {
       const start = mid(Date.now()) - 7 * D
       const opts = new URLSearchParams({
-        latitude: p.lat,
-        longitude: p.lon,
+        ...apiCoords(p),
         timezone: 'GMT',
         models: 'era5',
         start_date: new Date(start).toISOString().slice(0, 10),
         end_date: new Date(Date.now() - D).toISOString().slice(0, 10),
         hourly: 'temperature_2m,precipitation,relative_humidity_2m,wind_speed_10m',
       })
-      const { hourly: h } = await getJSON('https://archive-api.open-meteo.com/v1/archive?' + opts)
+      const { h } = checkedHourly(await getJSON('https://archive-api.open-meteo.com/v1/archive?' + opts), [''])
       if (id !== detailRev) return
       const records = []
       h.time.forEach((s, i) => {
         const ms = Date.parse(s + 'Z')
-        if (ms >= start && ms < start + 7 * D && Number.isFinite(h.temperature_2m[i]))
+        if (ms >= start && ms < start + 7 * D && Number.isFinite(h.temperature_2m?.[i]))
           records.push([
             stamp(ms),
             ...[
-              h.temperature_2m[i],
-              h.precipitation[i],
-              h.relative_humidity_2m[i],
-              h.wind_speed_10m[i],
+              h.temperature_2m?.[i],
+              h.precipitation?.[i],
+              h.relative_humidity_2m?.[i],
+              h.wind_speed_10m?.[i],
             ].map(num),
           ])
       })
@@ -341,6 +387,7 @@ async function details(tab = 'compare') {
   }
 }
 function openDialog(fn) {
+  finishLocation()
   play(false)
   fn()
   $('modal').showModal()
@@ -395,7 +442,7 @@ function init() {
   $('extra').onclick = () => openDialog(details)
   $('help').onclick = $('status').onclick = () => openDialog(info)
   $('close').onclick = () => $('modal').close()
-  $('modal').onclose = () => detailRev++
+  $('modal').onclose = () => { if (!$('modal').open) detailRev++ }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) play(false)
     else update()
@@ -408,7 +455,7 @@ function init() {
       currentDay = mid(Date.now())
       lastUpdate = Date.now()
       update()
-    } else if (following && nearest(Date.now()) !== step) show(nearest(Date.now()))
+    } else if (!$('modal').open && following && nearest(Date.now()) !== step) show(nearest(Date.now()))
   }, 30000)
   new ResizeObserver(() => {
     resize()

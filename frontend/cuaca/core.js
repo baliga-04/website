@@ -115,6 +115,8 @@ const fmt = (v, l) => (l === 1 && v >= 10 ? '10+' : l >= 5 ? v.toLocaleString('i
 const weather = (c) =>
   c == null
     ? 'Tanpa kode cuaca'
+    : [71,73,75,77,85,86].includes(c)
+      ? 'Salju'
     : c === 0
       ? 'Cerah'
       : c < 3
@@ -132,8 +134,9 @@ const weather = (c) =>
                   : c >= 80
                     ? 'Hujan lokal'
                     : 'Hujan'
-function glyph(c, h) {
+function glyph(c, h, description) {
   if (c == null) return '–'
+  if ([71,73,75,77,85,86].includes(c)) return '<span role="img" aria-label="Salju">❄</span>'
   const night = h >= 18 || h < 6,
     rain = c >= 50,
     dark = c >= 60
@@ -142,7 +145,7 @@ function glyph(c, h) {
     : '<circle cx="21" cy="14" r="8" fill="#ffbd31"/><path d="M21 2v2m0 20v2M9 14h2m20 0h2M13 6l1 1m14 14 1 1m-1-15 1-1M13 22l1-1" stroke="#efa322" stroke-width="2" stroke-linecap="round"/>'
   return (
     '<svg viewBox="0 0 36 36" role="img" aria-label="' +
-    weather(c) +
+    (description || weather(c)) +
     '">' +
     (c < 3 || c === 80 || c === 51 ? sun : '') +
     (c > 0
@@ -238,19 +241,7 @@ async function catalog() {
         throw Error('Katalog rusak')
       for (const m in MODELS) {
         const c = info.models[m]
-        if (
-          !c ||
-          !Number.isInteger(c.first) ||
-          !Number.isInteger(c.run) ||
-          !Number.isInteger(c.count) ||
-          c.count < 60 ||
-          c.count > 128 ||
-          c.step !== interval(m) ||
-          !Array.isArray(c.fields) ||
-          c.fields.length < 6 ||
-          !new RegExp('^' + m + '-[a-f0-9]{16}[.]bin$').test(c.file)
-        )
-          throw Error('Model tidak lengkap')
+        if (!validMeta(m, c, info.built)) throw Error('Model tidak lengkap')
       }
       return { base, info }
     } catch (e) {
@@ -276,10 +267,10 @@ async function fetchGrid(m, meta, base) {
   if (buf.byteLength !== meta.count * N * meta.fields.length * 2) throw Error('Ukuran grid tidak cocok')
   return { key: m, meta, values: new Int16Array(buf) }
 }
-function offset(t) {
-  if (!grid || grid.key !== model) return -1
-  const i = (t - grid.meta.first * 1000) / (H * grid.meta.step)
-  return Number.isInteger(i) && i >= 0 && i < grid.meta.count ? i * N : -1
+function offset(t, data = grid) {
+  if (!data) return -1
+  const i = (t - data.meta.first * 1000) / (H * data.meta.step)
+  return Number.isInteger(i) && i >= 0 && i < data.meta.count ? i * N : -1
 }
 function fieldIndex(name) {
   return grid?.meta.fields ? grid.meta.fields.indexOf(name) : -1
@@ -287,11 +278,10 @@ function fieldIndex(name) {
 // Nilai mentah CIN bertanda disimpan di paket. Peta menunjukkan besar hambatan.
 function gridValue(name, raw) {
   if (raw === -32768) return NaN
-  if (name === 'convective_inhibition') return Math.abs(raw)
-  return raw / (FIELD_SCALE[name] || 10)
+  return checked(name, raw / (FIELD_SCALE[name] || 10)) ?? NaN
 }
-function fromGrid(p, t) {
-  const o = offset(t)
+function fromGrid(p, t, data = grid) {
+  const o = offset(t, data)
   if (o < 0) return null
   const gx = (p.lon - W) * 4, gy = (p.lat - S) * 4
   if (!Number.isFinite(gx) || !Number.isFinite(gy) ||
@@ -300,10 +290,10 @@ function fromGrid(p, t) {
   const fx = gx - x, fy = gy - y
   const mix = (a, b, f) => f === 0 ? a : f === 1 ? b : a * (1 - f) + b * f
   const at = (name) => {
-    const k = fieldIndex(name)
+    const k = data.meta.fields.indexOf(name)
     if (k < 0) return null
-    const base = o + y * nx + x + k * N * grid.meta.count
-    const get = (i) => gridValue(name, grid.values[base + i])
+    const base = o + y * nx + x + k * N * data.meta.count
+    const get = (i) => gridValue(name, data.values[base + i])
     const value = mix(mix(get(0), get(1), fx), mix(get(nx), get(nx + 1), fx), fy)
     return Number.isFinite(value) ? value : null
   }
@@ -342,40 +332,43 @@ const pointFields = [
   'cape',
   'convective_inhibition',
 ]
+// Koordinat perangkat tetap lokal pada mode grid. Kurangi presisi untuk API eksternal.
+function apiCoords(p) {
+  return p.device ? {latitude: +p.lat.toFixed(2), longitude: +p.lon.toFixed(2)}
+    : {latitude: p.lat, longitude: p.lon}
+}
 async function atPoint(p) {
-  const key = p.lat + ',' + p.lon
+  const coords = apiCoords(p)
+  const key = coords.latitude + ',' + coords.longitude
   const hit = samples.get(key)
   if (hit && Date.now() - hit.at < 900000) return hit
   const q = new URLSearchParams({
-    latitude: p.lat,
-    longitude: p.lon,
+    ...coords,
     timezone: 'GMT',
     past_days: 8,
     forecast_days: 9,
     models: Object.values(SOURCE).join(','),
     hourly: pointFields.join(','),
   })
-  const h = (await getJSON('https://api.open-meteo.com/v1/forecast?' + q)).hourly
-  if (!h?.time?.length) throw Error('Deret tidak tersedia')
-  const data = { h, at: Date.now(), idx: new Map(h.time.map((s, i) => [Date.parse(s + 'Z'), i])) }
+  const response = await getJSON('https://api.open-meteo.com/v1/forecast?' + q)
+  const data = checkedHourly(response, Object.values(SOURCE).map(id => '_' + id))
   if (samples.size >= 10) samples.delete(samples.keys().next().value)
   samples.set(key, data)
   return data
 }
 function sample(m, t, span = interval(m)) {
-  if (!point) return null
+  if (!point || !Number.isInteger(span) || span < 1 || span > 6) return null
   const i = point.idx.get(t)
-  if (i === undefined || i < span - 1) return null
+  if (i === undefined) return null
   const fields = pointFields.map((k) => point.h[k + '_' + SOURCE[m]])
-  if (![0, 1, 2, 3, 4, 6].every((idx) => fields[idx] && Number.isFinite(fields[idx][i]))) return null
-  const result = fields.map((a) => (a && Number.isFinite(a[i]) ? a[i] : null))
-  const rain = fields[1].slice(i - span + 1, i + 1)
-  if (rain.length !== span || !rain.every((v, j) =>
-    Number.isFinite(v) && v >= 0 && point.idx.get(t - (span - 1 - j) * H) === i - span + 1 + j
-  )) return null
-  result[1] = rain.reduce((a, b) => a + b, 0)
-  for (const j of [8, 9]) if (result[j] < 0) result[j] = null
-  if (result[10] != null) result[10] = Math.abs(result[10])
+  const result = fields.map((a, j) => checked(pointFields[j], a?.[i]))
+  const rain = fields[1]?.slice(Math.max(0, i - span + 1), i + 1) || []
+  const complete = rain.length === span && rain.every((v, j) =>
+    checked('precipitation', v) != null && point.idx.get(t - (span - 1 - j) * H) === i - span + 1 + j
+  )
+  result[1] = complete ? rain.reduce((a, b) => a + b, 0) : null
+  if (![0,1,2,3].some(j => Number.isFinite(result[j]))) return null
+  if (!result[3]) result[4] = null
   return result
 }
 async function loadPoint(background = false) {
@@ -385,6 +378,7 @@ async function loadPoint(background = false) {
     point = null
     refreshRows()
   }
+  if (!preferPoint) return
   try {
     const result = await atPoint(p)
     if (id !== pointRev) return
@@ -392,7 +386,7 @@ async function loadPoint(background = false) {
   } catch (e) {
     if (id !== pointRev) return
     point = null
-    toast('API titik belum tersedia. Angka grid ditampilkan jika ada.')
+    if (preferPoint) toast('API titik belum tersedia. Pilih Grid peta melalui tombol sumber.')
   }
   refreshRows()
 }
@@ -430,7 +424,7 @@ async function loadMap(update = false) {
     toast(
       grid
         ? 'Pembaruan tertunda. Grid terakhir dipertahankan.'
-        : 'Grid belum tersedia. Peta dasar dan prakiraan titik tetap dapat digunakan.',
+        : 'Grid belum tersedia. Pilih API titik melalui tombol sumber untuk melihat prakiraan.',
     )
   }
   refreshRows()

@@ -1,4 +1,65 @@
 let choiceRev = 0
+// Satu permintaan per klik. Abaikan hasil terlambat setelah pengguna memilih lokasi lain.
+let locating = null
+function finishLocation() {
+  if (!locating) return
+  clearTimeout(locating.timer)
+  locating = null
+  const button = $('center')
+  button.disabled = false
+  button.removeAttribute('aria-busy')
+  button.title = button.getAttribute('aria-label')
+  if ($('message').textContent === 'Mencari lokasi perangkat…') $('message').hidden = true
+}
+function devicePoint(lat, lon, accuracy) {
+  const p = freePoint(lat, lon)
+  const region = p.province ? (p.name === p.province ? p.province : p.name + ' · ' + p.province) : 'Zona belum pasti'
+  return {...p, device: true, name: 'Lokasi saya', path: region, accuracy}
+}
+function locateDevice() {
+  if (locating) return
+  if (!window.isSecureContext) return toast('Buka situs lewat HTTPS atau localhost untuk memakai lokasi.')
+  if (!navigator.geolocation) return toast('Lokasi perangkat tidak tersedia. Cari wilayah atau klik peta.')
+  choiceRev++
+  const button = $('center')
+  const request = {}
+  locating = request
+  button.disabled = true
+  button.setAttribute('aria-busy', 'true')
+  button.title = 'Mencari lokasi perangkat…'
+  toast(button.title)
+  const fail = (err) => {
+    if (locating !== request) return
+    finishLocation()
+    if (err?.code === 1) toast('Akses lokasi ditolak. Izinkan Lokasi di setelan situs, lalu tekan tombol bidik lagi.')
+    else if (err?.code === 3) toast('Waktu pencarian lokasi habis. Tekan tombol bidik untuk mencoba lagi.')
+    else toast('Lokasi belum ditemukan. Aktifkan layanan lokasi perangkat atau cari wilayah secara manual.')
+  }
+  const found = (position) => {
+    if (locating !== request) return
+    const {latitude: lat, longitude: lon, accuracy} = position?.coords || {}
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return fail()
+    finishLocation()
+    if (lon < W || lon > E || lat < S || lat > T)
+      return toast('Lokasi perangkat di luar cakupan peta. Pilih lokasi di wilayah Indonesia.')
+    const p = devicePoint(lat, lon, accuracy)
+    choose(p)
+    const radius = Number.isFinite(accuracy) && accuracy >= 0
+      ? ' · Akurasi ±' + (accuracy < 1000 ? Math.ceil(accuracy) + ' m' : num(accuracy / 1000) + ' km')
+      : ''
+    toast((p.uncertain ? 'Zona belum pasti. Pilih zona di ringkasan' : p.path + ' · ' + zone()) + radius)
+  }
+  // Batas tambahan jika dialog izin dibiarkan terbuka tanpa jawaban.
+  request.timer = setTimeout(() => fail({code: 3}), 45000)
+  try {
+    navigator.geolocation.getCurrentPosition(found, fail, {
+      enableHighAccuracy: true, maximumAge: 0, timeout: 15000,
+    })
+  } catch (err) {
+    fail(err)
+  }
+}
+
 async function village(code) {
   if (!/^\d{2}\.\d{2}\.\d{2}\.\d{4}$/.test(code)) throw Error('Pilih desa dahulu')
   for (const base of [
@@ -20,10 +81,96 @@ function offsetFor(code) {
   const id = +code.slice(0, 2)
   return id >= 81 ? 9 : [51, 52, 53, 63, 64, 65, 71, 72, 73, 74, 75, 76].includes(id) ? 8 : 7
 }
-function choose(p, focus = true) {
+// GeoJSON memakai [bujur, lintang]. Simpan kotak pembatas per bagian pulau.
+let provinceParts = []
+function indexProvinces(collection) {
+  provinceParts = []
+  for (const f of collection.features) {
+    const g = f.geometry
+    if (!g || !['Polygon', 'MultiPolygon'].includes(g.type)) continue
+    for (const rings of g.type === 'Polygon' ? [g.coordinates] : g.coordinates) {
+      if (!rings[0]?.length) continue
+      let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity
+      for (const [x,y] of rings[0]) {
+        west = Math.min(west, x)
+        east = Math.max(east, x)
+        south = Math.min(south, y)
+        north = Math.max(north, y)
+      }
+      provinceParts.push({west, east, south, north, rings,
+        name: f.properties.name, zone: offsetFor(String(f.properties.kode))})
+    }
+  }
+}
+function ringHit(x, y, ring) {
+  // 0 di luar, 1 di dalam, 2 tepat pada batas.
+  let inside = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [a,b] = ring[j], [c,d] = ring[i]
+    if (x >= Math.min(a,c) && x <= Math.max(a,c) && y >= Math.min(b,d) && y <= Math.max(b,d) &&
+        Math.abs((x-a)*(d-b) - (y-b)*(c-a)) <= 1e-12) return 2
+    if ((b > y) !== (d > y) && x < a + (c-a)*(y-b)/(d-b)) inside = !inside
+  }
+  return Number(inside)
+}
+function zoneAt(lat, lon) {
+  let hit
+  for (const part of provinceParts) {
+    if (lon < part.west || lon > part.east || lat < part.south || lat > part.north) continue
+    const outer = ringHit(lon, lat, part.rings[0])
+    if (!outer) continue
+    const holes = part.rings.slice(1).map(r => ringHit(lon, lat, r))
+    if (holes.includes(1)) continue
+    if (outer === 2 || holes.includes(2) || (hit && hit.offset !== part.zone)) return null
+    hit = {offset: part.zone, province: part.name}
+  }
+  return hit || null
+}
+function freePoint(lat, lon) {
+  const match = zoneAt(lat, lon)
+  const coords = [lat,lon].map(n => n.toFixed(3).replace('.', ',') + '°').join(' · ')
+  let city, distance = 1.2
+  for (const c of cities) {
+    if (!match || c.offset !== match.offset || !c.path.endsWith(match.province)) continue
+    const d = Math.hypot(c.lat-lat, c.lon-lon)
+    if (d < distance) { city = c; distance = d }
+  }
+  return {lat, lon, code: '', custom: true, path: coords,
+    name: city ? 'Sekitar ' + city.name : match?.province || 'Titik peta',
+    province: match?.province, offset: match?.offset ?? 7, uncertain: !match}
+}
+function zonePanel() {
+  const p = selected
+  const detected = zoneAt(p.lat, p.lon)
+  const body = $('dialog-body')
+  body.innerHTML = '<h2>Zona waktu titik</h2><p>' + esc(p.path) + '</p><p>' +
+    (detected ? esc(detected.province) + ' · ' + ZONES[detected.offset] :
+      'Titik tidak dapat dipastikan dari batas provinsi. WIB dipakai sebagai acuan awal. Pilih zona tampilan secara manual.') +
+    '</p><div class="zone-actions">' +
+    [7,8,9].map(z => '<button class="action" data-zone="' + z + '" aria-pressed="' +
+      (p.offset === z) + '">' + ZONES[z] + ' (UTC+' + z + ')</button>').join('') +
+    '</div><p>Pilihan berlaku untuk titik ini. Jam UTC data tetap sama.</p>'
+  for (const el of body.querySelectorAll('[data-zone]')) {
+    el.onclick = () => {
+      if (p !== selected) return
+      const at = times[step]
+      p.offset = Number(el.dataset.zone)
+      p.manual = true
+      p.uncertain = false
+      $('modal').close()
+      period()
+      step = nearest(at)
+      refreshRows()
+    }
+  }
+}
+function choose(p, focus = true, keepDock = false) {
+  finishLocation()
+  $('center').classList.toggle('located', !!p.device)
   choiceRev++
   pinned = true
   selected = p
+  window.bmkgNowcast?.locationChanged()
   $('search').value = ''
   $('hits').replaceChildren()
   $('search').blur()
@@ -33,9 +180,10 @@ function choose(p, focus = true) {
   step = nearest(at)
   if (focus) focusMap()
   else paint()
-  if ($('dock').classList.contains('mini')) $('collapse').click()
+  if (!keepDock && $('dock').classList.contains('mini')) $('collapse').click()
   loadPoint()
 }
+let wilayahNames
 async function setupSearch() {
   const input = $('search'),
     list = $('hits')
@@ -88,10 +236,10 @@ async function setupSearch() {
   }
 
   const cityData = getJSON('data/id_places.json')
-  const namesData = getJSON('data/wilayah-2025.json')
+  wilayahNames = getJSON('data/wilayah-2025.json')
   async function load() {
     if (!index && !loading)
-      loading = Promise.all([namesData, cityData]).then(([names, coords]) => {
+      loading = Promise.all([wilayahNames, cityData]).then(([names, coords]) => {
         const places = buildIndex(names, coords)
         cities = places
           .filter((p) => p.point)
@@ -108,6 +256,7 @@ async function setupSearch() {
     return index || loading
   }
   async function select(record) {
+    finishLocation()
     close()
     const rev = ++choiceRev
     input.value = record.name
@@ -211,6 +360,7 @@ async function setupSearch() {
     list.scrollTop = 0
   }
   async function search() {
+    finishLocation()
     choiceRev++
     close()
     const q = input.value.trim().replace(/way\s*huwi/i, 'Way Hui'),

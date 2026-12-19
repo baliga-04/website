@@ -55,6 +55,16 @@ def window(now, step):
     return np.arange(first,max(x[1] for x in limits),interval,dtype=np.int64)
 
 
+def hourly_rain(values, count):
+    """Periksa tiap jam sebelum penjumlahan agar galat tidak saling menutupi."""
+    if values.shape != (3 * count, NY, NX):
+        raise ValueError('gfs precipitation jam tidak lengkap')
+    spec = FIELD_SPECS['precipitation']
+    if not np.isfinite(values).all() or values.min() < spec['lo'] or values.max() > spec['hi']:
+        raise ValueError('gfs precipitation per jam hilang/di luar batas')
+    return np.maximum(values, 0).reshape(count, 3, NY, NX).sum(axis=1)
+
+
 def collect(key, now):
     m = metadata(key)
     cycle = m['last_run_initialisation_time']
@@ -77,7 +87,7 @@ def collect(key, now):
         print(key, name, 'mulai',flush=True)
         if name=='precipitation' and seconds==3600:
             hours = (times[:,None]+np.array([-2,-1,0])*HOUR).ravel()
-            arr = variable(key,m,name,hours).reshape(len(times),3,NY,NX).sum(axis=1)
+            arr = hourly_rain(variable(key, m, name, hours), len(times))
         else:
             arr = variable(key,m,name,times)
         print(key, name, float(np.nanmin(arr)),float(np.nanmax(arr)),flush=True)
@@ -127,7 +137,10 @@ def encode_field(field, a, spec, qc):
         qc[field] = dict(negative=int((a < 0).sum()), positive=int((a > 0).sum()))
     if 'clip_min' in spec or 'clip_max' in spec:
         a = a.clip(spec.get('clip_min'), spec.get('clip_max'))
-    result = np.rint(a * spec['scale']).astype('<i2')
+    packed = np.rint(a * spec['scale'])
+    if not np.isfinite(packed).all() or packed.min() <= -32768 or packed.max() > 32767:
+        raise ValueError(f'{field} melampaui kapasitas int16 atau memakai kode kosong')
+    result = packed.astype('<i2')
     if missing is not None:
         result[missing] = -32768
     return result
@@ -139,6 +152,8 @@ def pack(key, now, folder, read=collect):
     fields = model_fields(key)
     if not np.array_equal(times,window(now,step)) or len(arrays)!=len(fields):
         raise ValueError('Rentang waktu atau parameter tidak lengkap')
+    if not 0 <= now-cycle < 30*HOUR or end <= now:
+        raise ValueError('Waktu siklus atau cakupan paket tidak valid')
     # Urutan tiap berkas: [variabel,waktu,LS->LU,BT].
     zipped = folder/(key+'.tmp')
     qc = {}

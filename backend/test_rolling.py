@@ -147,3 +147,31 @@ class RollingTest(unittest.TestCase):
             levels['cloud_cover_high'] = 130
             with self.assertRaisesRegex(ValueError,'Lapisan awan'):
                 r.collect('aifs',T)
+
+    def test_rain_before_aggregation(self):
+        with patch.object(r, 'NY', 1), patch.object(r, 'NX', 1):
+            for bad in (-1., np.nan, np.inf, 1501.):
+                with self.assertRaisesRegex(ValueError, 'precipitation'):
+                    r.hourly_rain(np.array([2., bad, 2.])[:, None, None], 1)
+            a = np.array([1., -.1, 2., 0., 2., 4.])[:, None, None]
+            np.testing.assert_array_equal(r.hourly_rain(a, 2).ravel(), [3., 6.])
+
+    def test_reject_overflow(self):
+        with self.assertRaisesRegex(ValueError, 'int16'):
+            r.encode_field('temperature_2m', np.array([4000.]), {'scale': 10}, {})
+
+    def test_physical_ranges_after_decode(self):
+        from . import verify as checks
+        with patch.object(checks, 'NY', 1), patch.object(checks, 'NX', 2):
+            def test(field, values, masked=0):
+                model = dict(missing=-32768, quality={field: dict(masked=masked)})
+                checks.verify_values(np.array(values, dtype='<i2').tobytes(), model, 1, [field])
+            test('relative_humidity_2m', [0, 1000])
+            test('convective_inhibition', [-20, 30])
+            test('cape', [-32768, 45], 1)
+            for field, values in [('relative_humidity_2m', [1001, 0]), ('cloud_cover', [-1, 0]),
+                                  ('precipitation', [-1, 5]), ('wind_u_component_10m', [-32768, 5]),
+                                  ('pressure_msl', [5000, 10100]), ('cape', [-32768, 45]),
+                                  ('shortwave_radiation', [-10, 60])]:
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    test(field, values)

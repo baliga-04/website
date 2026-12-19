@@ -8,6 +8,7 @@ Jalankan dari akar repo:
 Lalu buka http://127.0.0.1:8090
 """
 import http.server, os, sys
+from backend.nowcast import fetch
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8090
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend")
@@ -16,6 +17,19 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend")
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=ROOT, **k)
+
+    def do_GET(self):
+        prefix = '/bmkg-nowcast/'
+        if not self.path.startswith(prefix):
+            return super().do_GET()
+        code, data = fetch(self.path[len(prefix):])
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/xml; charset=utf-8')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Content-Security-Policy', "default-src 'none'")
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")

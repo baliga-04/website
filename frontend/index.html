@@ -2,9 +2,11 @@
 <html lang="id">
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <link rel="stylesheet" href="cuaca/peringatan.css?v=3" />
+  <script defer src="cuaca/peringatan.js?v=3"></script>
   <title>Peta Cuaca Indonesia · ITERA</title>
   <link rel="icon" href="favicon.png" />
-  <link rel="stylesheet" href="cuaca/style.css" />
+  <link rel="stylesheet" href="cuaca/style.css?v=tahap1-lokasi" />
   <body>
     <header>
       <div class="brand">
@@ -29,6 +31,11 @@
         <div id="hits" role="listbox"></div>
       </div>
       <div class="about">
+        <button id="warnings" aria-haspopup="dialog" aria-label="Peringatan dini BMKG" title="Peringatan dini BMKG">
+          <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v4m0 4h.01"/>
+          </svg><span>Peringatan</span><b>…</b>
+        </button>
         <select id="model" aria-label="Model peta">
           <option value="gfs">GFS</option>
           <option value="ifs">ECMWF IFS</option>
@@ -53,15 +60,28 @@
           <button id="plus" aria-label="Perbesar" title="Perbesar"><i data-icon="plus"></i></button
           ><button id="minus" aria-label="Perkecil" title="Perkecil"><i data-icon="minus"></i></button>
         </div>
-        <button id="center" aria-label="Kembali ke lokasi pilihan" title="Kembali ke lokasi pilihan">
+        <button id="center" aria-label="Lokasi saya" title="Lokasi saya">
           <i data-icon="center"></i></button
         ><button id="anim" aria-label="Animasi angin" title="Animasi angin">
           <i data-icon="motion"></i>
         </button>
       </div>
+      <button id="alert-layer" hidden title="Tutup area peringatan"></button>
+      <aside id="warn-tip" hidden aria-label="Peringatan BMKG untuk titik pilihan">
+        <button id="warn-dismiss" aria-label="Tutup ringkasan peringatan">×</button>
+        <div id="warn-tip-body" aria-live="polite"></div>
+        <button id="warn-more" aria-haspopup="dialog">Rincian BMKG →</button>
+      </aside>
       <div id="scale"></div>
       <div id="credits"></div>
-      <button id="status" title="Informasi siklus dan sumber"></button>
+      <div class="map-keys">
+        <button id="status" title="Informasi siklus dan sumber"></button>
+        <button id="bmkg-layer" type="button" role="switch" aria-checked="false"
+          aria-label="Layer peringatan dini BMKG nasional" aria-describedby="bmkg-layer-info">
+          <i aria-hidden="true"></i><span>BMKG kini</span><b aria-hidden="true">…</b>
+        </button>
+        <span id="bmkg-layer-info" role="status"></span>
+      </div>
       <div id="message" hidden role="status"></div>
       <div id="notice">Memuat peta Indonesia…</div>
     </main>
@@ -97,9 +117,10 @@
       <button id="close" aria-label="Tutup"><i data-icon="close"></i></button>
       <div id="dialog-body"></div>
     </dialog>
-    <script src="cuaca/core.js"></script>
-    <script src="cuaca/peta.js"></script>
-    <script src="cuaca/wilayah.js"></script>
-    <script src="cuaca/panel.js"></script>
+    <script src="cuaca/core.js?v=tahap1-lokasi"></script>
+    <script src="cuaca/validasi.js?v=tahap1-lokasi"></script>
+    <script src="cuaca/peta.js?v=tahap1-lokasi"></script>
+    <script src="cuaca/wilayah.js?v=tahap1-lokasi"></script>
+    <script src="cuaca/panel.js?v=tahap1-lokasi"></script>
   </body>
 </html>

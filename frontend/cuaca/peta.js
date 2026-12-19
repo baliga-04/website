@@ -73,29 +73,11 @@ function pickPoint(cx, cy) {
   const pLat = toLat(cy),
     pLon = toLon(cx)
   if (pLat < S || pLat > T || pLon < W || pLon > E) return
-  let nearestCity = null,
-    bestDist = Infinity
-  for (const c of cities) {
-    const d = Math.hypot(c.lat - pLat, c.lon - pLon)
-    if (d < bestDist) {
-      bestDist = d
-      nearestCity = c
-    }
-  }
-  const zoneOffset = pLon < 115 ? 7 : pLon < 128 ? 8 : 9
-  const coordText = pLat.toFixed(2).replace('.', ',') + '°, ' + pLon.toFixed(2).replace('.', ',') + '°'
-  const near = nearestCity && bestDist < 1.2
-  choose(
-    {
-      name: near ? 'Sekitar ' + nearestCity.name : 'Titik Peta',
-      path: coordText,
-      lat: pLat,
-      lon: pLon,
-      code: '',
-      offset: near ? nearestCity.offset : zoneOffset,
-    },
-    false,
-  )
+  const p = freePoint(pLat, pLon)
+  const warn = window.bmkgNowcast?.atPoint(p)
+  choose(p, false, !!warn)
+  if (warn) window.bmkgNowcast.showPoint(warn)
+  if (p.uncertain) toast('Zona belum pasti. WIB dipakai sementara. Pilih zona lewat ringkasan titik.')
 }
 function field() {
   if (grid && grid.key === model && !hasLayer(layer)) {
@@ -138,7 +120,8 @@ function field() {
   wind = [arr.subarray(o + stride * uIdx, o + stride * uIdx + N), arr.subarray(o + stride * vIdx, o + stride * vIdx + N)]
   const fIdx = fieldName === 'wind' ? -1 : fieldIndex(fieldName)
   for (let i = 0; i < N; i++) {
-    const v = fieldName === 'wind' ? Math.hypot(wind[0][i], wind[1][i]) * 0.36 : gridValue(fieldName, arr[o + fIdx * stride + i])
+    const v = fieldName === 'wind' ? Math.hypot(gridValue('wind_u_component_10m', wind[0][i]),
+      gridValue('wind_v_component_10m', wind[1][i])) * 3.6 : gridValue(fieldName, arr[o + fIdx * stride + i])
     if (!Number.isFinite(v)) continue
     let j = 0
     while (j < breaks.length - 2 && v > breaks[j + 1]) j++
@@ -230,23 +213,36 @@ function terrain() {
   c.strokeStyle = '#04284199'
   for (const p of boundaries) c.stroke(p)
   c.restore()
+  window.bmkgNowcast?.draw(c)
 }
 function paint() {
   if (!w || !h) return
-  k = Math.max(w / 56, Math.min(w / 51, h / 19)) * z
-  lon = clamp(lon, W + w / (2 * k), E - w / (2 * k))
+  // Sisakan ruang untuk tombol di tepi peta, terutama di layar pendek.
+  const phone = w <= 650
+  const usable = phone ? w - 70 : w < 900 ? w - 176 : w - 2 * ($('layers').offsetWidth + 22)
+  k = Math.min(w / 51, Math.max(1, usable) / 47, h / 18.8) * z
+  const halfWidth = w / (2 * k)
+  if (z === 1 || halfWidth >= (E - W) / 2) {
+    // Pada skala nasional pusatkan grid di ruang yang bebas dari kontrol.
+    const spare = Math.max(0, w - (E - W) * k)
+    lon = (W + E) / 2 + (phone ? Math.min(20, (w - 47 * k) / 2) :
+      w < 900 ? -Math.min(14, spare / 2) : 0) / k
+  } else lon = clamp(lon, W + halfWidth, E - halfWidth)
   const half = Math.min((merc(T) - merc(S)) / 2, h / (2 * k))
   lat = inv(clamp(merc(lat), merc(S) + half, merc(T) - half))
   terrain()
   air.clearRect(0, 0, w, h)
   const sx = xpos(selected.lon),
     sy = ypos(selected.lat)
+  const frame = map.getBoundingClientRect()
   const avoid = [
     [0, h - 95, 290, h],
     [w - 250, h - 25, w, h],
     [w - 74, 0, w, 245],
-    w < 650 ? [0, 0, w, 108] : [0, 0, 116, 355],
-    [0, 0, 420, 59],
+    ...['layers', 'status', 'bmkg-layer'].map(id => {
+      const b = $(id).getBoundingClientRect()
+      return [b.left - frame.left, b.top - frame.top, b.right - frame.left, b.bottom - frame.top]
+    }),
   ]
   let html = ''
   if (pinned && sx > 0 && sx < w && sy > 0 && sy < h) {
@@ -255,7 +251,7 @@ function paint() {
     const tx = clamp(sx, w > 650 && sy < 460 ? 225 : tagHalf, w - tagHalf)
     avoid.unshift([tx - tagHalf - 10, y - 48, tx + tagHalf + 10, y + 26])
     html =
-      '<div class="pin" style="left:' +
+      '<div class="pin' + (selected.device ? ' device' : '') + '" style="left:' +
       sx +
       'px;top:' +
       sy +
@@ -268,7 +264,9 @@ function paint() {
       'px"><span>' +
       esc(selected.name) +
       '</span><b>' +
-      valueText(fromGrid(selected, times[step])) +
+      (preferPoint && rows[step]?.[layers[layer][2]] != null
+        ? valueText(rows[step]) + ' · API'
+        : valueText(fromGrid(selected, times[step])) + (preferPoint ? ' · Grid' : '')) +
       '</b></div>'
   }
   for (const [i, p] of cities.entries()) {
@@ -384,7 +382,17 @@ async function outlines() {
     })
   await Promise.all(
     ['world_countries', 'idn_provinces'].map(async (f, i) => {
-      const p = paths(await getJSON('data/' + f + '.geojson'))
+      const geo = await getJSON('data/' + f + '.geojson')
+      if (i) {
+        indexProvinces(geo)
+        if (selected.custom && !selected.manual) {
+          const updated = selected.device
+            ? devicePoint(selected.lat, selected.lon, selected.accuracy)
+            : freePoint(selected.lat, selected.lon)
+          if (updated.province) choose(updated, false)
+        }
+      }
+      const p = paths(geo)
       if (i) boundaries = p
       else islands = p
       paint()
@@ -415,12 +423,16 @@ function mapEvents() {
   }
   $('plus').onclick = () => zoom(1.4)
   $('minus').onclick = () => zoom(1 / 1.4)
-  $('center').onclick = () => (pinned ? focusMap() : focusMap(true))
+  $('center').onclick = locateDevice
   $('center').insertAdjacentHTML(
     'afterend',
     '<button id="national" title="Seluruh Indonesia" aria-label="Seluruh Indonesia">ID</button>',
   )
-  $('national').onclick = () => focusMap(true)
+  $('national').onclick = () => {
+    finishLocation()
+    window.bmkgNowcast?.clearFocus()
+    focusMap(true)
+  }
   $('anim').setAttribute('aria-pressed', anim)
   $('anim').onclick = () => {
     anim = !anim
@@ -455,6 +467,7 @@ function mapEvents() {
     probe.hidden = true
     map.setPointerCapture(e.pointerId)
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false })
+    if (pointers.size > 1) for (const p of pointers.values()) p.moved = true
   }
   map.onpointermove = (e) => {
     const p = pointers.get(e.pointerId)
@@ -489,7 +502,17 @@ function mapEvents() {
   map.onpointerleave = () => (probe.hidden = true)
   $('labels').onclick = (e) => {
     const el = e.target.closest('button')
-    if (el) choose(cities[+el.dataset.p])
+    if (el) {
+      // Di skala kecil label kota bisa menutupi poligon lain. Utamakan
+      // koordinat yang diketuk. Aktivasi via keyboard tetap memilih kota.
+      if (e.detail) {
+        const box = map.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top
+        if (window.bmkgNowcast?.atPoint({lon:toLon(x),lat:toLat(y)})) return pickPoint(x,y)
+      }
+      const city = cities[+el.dataset.p], warn = window.bmkgNowcast?.atPoint(city)
+      choose(city, true, !!warn)
+      if (warn) window.bmkgNowcast.showPoint(warn)
+    }
   }
   requestAnimationFrame(flow)
 }
