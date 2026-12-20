@@ -1,7 +1,7 @@
 name: Perbarui data
 on:
   push:
-    branches: [main, 'perbaikan/presisi-cuaca', 'perbaikan/tahap-1', 'fitur/weather-tiles', 'fitur/gfs-openmeteo']
+    branches: [main, 'perbaikan/presisi-cuaca', 'perbaikan/tahap-1', 'fitur/weather-tiles', 'fitur/gfs-openmeteo', 'perbaikan/zoom-gfs', 'perbaikan/gfs-terpadu']
   schedule:
     - cron: "15 5,11,17,23 * * *"
   workflow_dispatch:

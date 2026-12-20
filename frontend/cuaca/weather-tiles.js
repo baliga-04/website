@@ -178,9 +178,10 @@ function requestWorldDay(t){
     if(grid===owner){console.warn('Overview',e.message);toast('Overview hari ini belum tersedia. Coba muat ulang.')}
   })
 }
-// Mode dunia tetap UTC. Grid regional hanya dipakai jika paket dan waktu sama.
+// Mode dunia tetap UTC hingga transisi Indonesia aman. Grid regional hanya dipakai jika paket dan waktu sama.
 const REGIONAL_ZOOM=8
-let autoRegional=null,autoRegionalTask=null,autoRegionalOwner=null,autoRegionalFailed=0
+let autoRegional=null,autoRegionalTask=null,autoRegionalOwner=null,autoRegionalFailed=0,autoRegionalCatalog=null
+let regionalZoomRequested=false,regionalSwitchQueued=false
 function regionalZoom(){
   return worldMode()&&z>=REGIONAL_ZOOM&&lon>=W&&lon<=E&&lat>=S&&lat<=T
 }
@@ -189,17 +190,39 @@ function worldRegionalAt(p,t){
   const g=dataShape(autoRegional)
   return p.lon>=g.west&&p.lon<=g.east&&p.lat>=g.south&&p.lat<=g.north?autoRegional:null
 }
+// Pada viewport campuran tetap gunakan dunia + overlay regional. Jangan
+// menggeser kamera atau memotong cuaca di luar grid Indonesia.
+function regionalTransition(){
+  if(!regionalZoomRequested||!regionalZoom()||!autoRegionalCatalog||!k||!w||!h||$('modal').open)return null
+  const t=times[step],d=worldRegionalAt({lon,lat},t)
+  if(!d||toLon(0)<W||toLon(w)>E||toLat(h)<S||toLat(0)>T)return null
+  const inside=p=>p.lon>=W&&p.lon<=E&&p.lat>=S&&p.lat<=T
+  const p=inside(selected)?(selected.world?freePoint(selected.lat,selected.lon):selected):freePoint(lat,lon)
+  const start=Math.floor((Date.now()+p.offset*H)/D)*D-p.offset*H-3*D
+  if(t<start||t>=start+7*D)return null // Pertahankan frame jika di luar periode lokal.
+  return {view:{lon,lat,scale:k},data:d,catalog:autoRegionalCatalog,selection:p}
+}
+function queueRegionalSwitch(){
+  if(regionalSwitchQueued||!regionalTransition())return
+  regionalSwitchQueued=true
+  queueMicrotask(()=>{
+    regionalSwitchQueued=false
+    const next=regionalTransition()
+    if(next)changeModel('gfs',next)
+  })
+}
 function scheduleRegionalGrid(){
   const owner=grid
-  if(!worldMode()){autoRegionalOwner=null;autoRegional=null;autoRegionalTask=null;return}
+  if(!worldMode()){autoRegionalOwner=null;autoRegional=null;autoRegionalTask=null;autoRegionalCatalog=null;regionalZoomRequested=false;return}
   if(!regionalZoom()||owner?.meta.version!==3||owner?.key!=='world')return
-  if(autoRegionalOwner!==owner){autoRegionalOwner=owner;autoRegional=null;autoRegionalTask=null;autoRegionalFailed=0}
-  if(autoRegional||autoRegionalTask||Date.now()-autoRegionalFailed<30000)return
+  if(autoRegionalOwner!==owner){autoRegionalOwner=owner;autoRegional=null;autoRegionalTask=null;autoRegionalCatalog=null;autoRegionalFailed=0}
+  if(autoRegional){queueRegionalSwitch();return}
+  if(autoRegionalTask||Date.now()-autoRegionalFailed<30000)return
   const job=(async()=>{
     const {info,base}=await catalog(),m=info.models.gfs
     if(info.built!==owner.meta.built||m.run!==owner.meta.run||m.cycleEnd!==owner.meta.cycleEnd||!fineMeta(m))throw Error('Snapshot regional berbeda')
     const d=await fetchGrid('gfs',m,base)
-    if(grid===owner&&autoRegionalOwner===owner){autoRegional=d;refreshWeatherSoon()}
+    if(grid===owner&&autoRegionalOwner===owner){autoRegional=d;autoRegionalCatalog={info,base};refreshWeatherSoon();queueRegionalSwitch()}
   })()
   autoRegionalTask=job
   job.catch(e=>{if(autoRegionalOwner===owner){autoRegionalFailed=Date.now();console.warn('Regional otomatis',e.message)}})

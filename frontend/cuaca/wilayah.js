@@ -169,7 +169,7 @@ function worldPoint(lat,lon) {
     path:lat.toFixed(2)+'°, '+lon.toFixed(2)+'° · UTC'}
 }
 function choose(p, focus = true, keepDock = false) {
-  if(worldMode()&&!p.world) changeModel(regionalModel)
+  if(worldMode()&&!p.world) changeModel('gfs')
   finishLocation()
   $('center').classList.toggle('located', !!p.device)
   choiceRev++

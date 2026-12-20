@@ -289,14 +289,19 @@ function terrain() {
   }
   window.bmkgNowcast?.draw(c)
 }
+function mapBaseScale() {
+  const phone = w <= 650
+  const usable = phone ? w - 70 : w < 900 ? w - 176 : w - 2 * ($('layers').offsetWidth + 22)
+  const [west,south,east,north] = mapBounds()
+  return worldMode()?Math.min(w/360,h/180):cycloneView ? Math.min(Math.max(1,usable)/(east-west),h/(merc(north)-merc(south))) :
+    Math.min(w / 51, Math.max(1, usable) / 47, h / 18.8)
+}
 function paint() {
   if (!w || !h) return
   // Sisakan ruang untuk tombol di tepi peta, terutama di layar pendek.
   const phone = w <= 650
-  const usable = phone ? w - 70 : w < 900 ? w - 176 : w - 2 * ($('layers').offsetWidth + 22)
   const [west,south,east,north] = mapBounds()
-  k = (worldMode()?Math.min(w/360,h/180):cycloneView ? Math.min(Math.max(1,usable)/(east-west),h/(merc(north)-merc(south))) :
-    Math.min(w / 51, Math.max(1, usable) / 47, h / 18.8)) * z
+  k = mapBaseScale() * z
   const halfWidth = w / (2 * k)
   if (z === 1 || halfWidth >= (east - west) / 2) {
     // Pada skala nasional pusatkan grid di ruang yang bebas dari kontrol.
@@ -377,11 +382,17 @@ function paint() {
   $('labels').innerHTML = html
   window.cycloneLayer?.draw()
   $('plus').disabled = z >= 45
-  $('minus').disabled = worldMode() && z <= 1
+  $('minus').disabled = model!=='gfs' && z <= 1
   scheduleWeatherTiles()
 }
 function zoom(f, x = w / 2, y = h / 2) {
-  if(f<1&&z<=1&&!worldMode()){changeModel('world');return}
+  if(f<1&&z<=1&&!worldMode()){
+    // IFS/AIFS hanya regional. Jangan ganti model diam-diam saat zoom.
+    // GFS melanjutkan ke dunia tanpa melompat ke skala seluruh bumi.
+    if(model==='gfs')changeModel('world',!cycloneView?{view:{lon,lat,scale:k*f}}:null)
+    return
+  }
+  if(worldMode()) regionalZoomRequested=f>1
   const next = clamp(z * f, 1, 45),
     r = (1 - z / next) / k
   lon += (x - w / 2) * r
@@ -391,6 +402,7 @@ function zoom(f, x = w / 2, y = h / 2) {
 }
 function focusMap(all = false) {
   if(worldMode()){
+    regionalZoomRequested=!all
     lat=all?0:selected.lat;lon=all?0:selected.lon
     z=all?1:Math.min(45,Math.max(4,Math.min(w/8,h/5)/(k/z)))
     paint();return
@@ -521,12 +533,12 @@ function mapEvents() {
   $('center').onclick = locateDevice
   $('center').insertAdjacentHTML(
     'afterend',
-    '<button id="national" title="Seluruh Indonesia" aria-label="Seluruh Indonesia">ID</button><button id="world-view" aria-label="Seluruh dunia" title="Seluruh dunia" aria-pressed="false">🌐</button>',
+    '<button id="national" title="Seluruh Indonesia" aria-label="Seluruh Indonesia">ID</button><button id="world-view" aria-label="Seluruh dunia (GFS)" title="Seluruh dunia (GFS)" aria-pressed="false">🌐</button>',
   )
   $('national').onclick = () => {
     finishLocation()
     window.bmkgNowcast?.clearFocus()
-    if(worldMode())changeModel(regionalModel)
+    if(worldMode())changeModel('gfs')
     focusMap(true)
   }
   $('world-view').onclick=()=>{if(!worldMode())changeModel('world');else focusMap(true)}

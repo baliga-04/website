@@ -165,7 +165,7 @@ function glyph(c, h, description) {
 const H = 3600000,
   D = 24 * H,
   rad = Math.PI / 180
-const MODELS = { gfs: 'GFS', ifs: 'ECMWF IFS', aifs: 'ECMWF AIFS', world: 'GFS Global' }
+const MODELS = { gfs: 'GFS', ifs: 'ECMWF IFS', aifs: 'ECMWF AIFS', world: 'GFS' }
 const REGIONAL_MODELS = ['gfs','ifs','aifs']
 const SOURCE = { gfs: 'gfs_global', ifs: 'ecmwf_ifs025', aifs: 'ecmwf_aifs025_single' }
 const ZONES = { 0: 'UTC', 7: 'WIB', 8: 'WITA', 9: 'WIT' }
