@@ -1,0 +1,42 @@
+name: Benchmark ECMWF IFS dan AIFS
+on:
+  push:
+    branches: ['benchmark/ecmwf']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: benchmark-ecmwf-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Instal dependensi
+        run: python -m pip install --no-cache-dir -r backend/requirements-rolling.txt -r backend/requirements-global.txt
+      - name: Uji codec dan kalender (sintetis)
+        run: python -m unittest discover -s tests -p test_benchmark_ecmwf.py -v
+      - name: Benchmark aktual ECMWF 7 hari
+        run: python -u -m backend.benchmark_ecmwf --output _ecmwf_report
+      - name: Ringkasan hasil benchmark
+        if: always()
+        run: |
+          if [ -f _ecmwf_report/summary.md ]; then
+            cat _ecmwf_report/summary.md | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Benchmark belum menghasilkan laporan; periksa log langkah sebelumnya.' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-ecmwf-report
+          path: _ecmwf_report/
+          retention-days: 1
+          if-no-files-found: warn
