@@ -59,7 +59,7 @@ function interpAt(qLat, qLon) {
 }
 function showProbe(cx, cy) {
   window.explore?.highlight(null)
-  if (!lastMap || !w || !h) return (probe.hidden = true)
+  if (window.satellite?.active || !lastMap || !w || !h) return (probe.hidden = true)
   const pLat = toLat(cy),
     pLon = toLon(cx)
   if (!worldMode() && !regionalPoint(pLat, pLon)) return (probe.hidden = true)
@@ -99,7 +99,7 @@ function pickPoint(cx, cy) {
     return
   }
   const p = freePoint(pLat, pLon)
-  const warn = window.bmkgNowcast?.atPoint(p)
+  const warn = !window.satellite?.active && window.bmkgNowcast?.atPoint(p)
   choose(p, false, !!warn)
   if (warn) window.bmkgNowcast.showPoint(warn)
   if (p.uncertain) toast('Zona belum pasti. ' + ZONES[p.offset] + ' dipakai sementara. Pilih zona lewat ringkasan titik.')
@@ -128,7 +128,7 @@ function field() {
   document.querySelectorAll('#layers button').forEach((el, i) => {
     const ok = hasLayer(i)
     el.disabled = !ok
-    el.setAttribute('aria-pressed', i === layer)
+    el.setAttribute('aria-pressed', !window.satellite?.active && i === layer)
   })
   $('scale').hidden = o < 0
   lastMap = o >= 0
@@ -308,6 +308,7 @@ function drawContext(c) {
 }
 function terrain() {
   if (!k) return
+  if (window.satellite?.active) return window.satellite.draw(surface)
   const c = surface
   const [west,south,east,north] = mapBounds()
   c.fillStyle = '#193748'
@@ -380,8 +381,8 @@ function readMapControls() {
   const rail = $('layer-panel')
   const panel = rail && getComputedStyle(rail).position !== 'static' ? rect(rail) : rect($('layers'))
   const tools = rect($('tools'))
-  const keys = ['status','bmkg-layer','cyclone-layer','cyclone-list'].map(id => rect($(id))).filter(Boolean)
-  const scale = rect($('scale')) || rect($('notice')), credits = rect($('credits'))
+  const keys = ['status','bmkg-layer','cyclone-layer','cyclone-list','sat-info'].map(id => rect($(id))).filter(Boolean)
+  const scale = rect($('sat-legend')) || rect($('scale')) || rect($('notice')), credits = rect($('credits'))
   mapControls = [panel,tools,scale,credits,rect($('alert-layer')),rect($('warn-tip')),...keys].filter(Boolean)
   const bar = panel && panel[2] - panel[0] > w/2
   const left = !bar && panel && w > 650 ? Math.min(panel[2]+10, w*.28) : 10
@@ -454,23 +455,27 @@ function paint(protectPin = false) {
       }
     }
   }
-  air.clearRect(0, 0, w, h)
+  if (!forecastBlend || !sameView(forecastBlend.view)) {
+    stopBlend()
+    air.clearRect(0, 0, w, h)
+  }
   if (!cameraMove) drawMap()
   scheduleFlow()
   $('plus').disabled = z >= 45
-  $('minus').disabled = (multi?worldMode():model!=='gfs') && z <= 1
+  $('minus').disabled = (window.satellite?.active || (multi?worldMode():model!=='gfs')) && z <= 1
   scheduleWeatherTiles()
   window.mapPrefs?.schedule()
 }
 function drawMap() {
   terrain()
+  const satelliteMode = window.satellite?.active
   const sx = xpos(selected.lon),
     sy = ypos(selected.lat)
   const avoid = [...mapControls]
   let html = ''
   if (pinned && sx > 0 && sx < w && sy > 0 && sy < h) {
     avoid.unshift([sx-14,sy-14,sx+14,sy+14])
-    const value = preferPoint && rows[step]?.[layers[layer][2]] != null
+    const value = satelliteMode ? '' : preferPoint && rows[step]?.[layers[layer][2]] != null
       ? valueText(rows[step]) + ' · API'
       : valueText(fromGrid(selected, times[step])) + (preferPoint ? ' · Grid' : '')
     html =
@@ -494,7 +499,7 @@ function drawMap() {
     )
       continue
     avoid.push([u - d, v - 24, u + d, v + 24])
-    const val = fromGrid(p, times[step])
+    const val = satelliteMode ? null : fromGrid(p, times[step])
     const cellVal = val?.[layers[layer][2]]
     html +=
       '<button class="city" data-p="' +
@@ -505,9 +510,8 @@ function drawMap() {
       v +
       'px">' +
       esc(p.name) +
-      '<span>' +
-      (Number.isFinite(cellVal) ? mapNumber(cellVal) + cityUnits[layer] : '–') +
-      '</span></button>'
+      (satelliteMode ? '' : '<span>' + (Number.isFinite(cellVal) ? mapNumber(cellVal) + cityUnits[layer] : '–') + '</span>') +
+      '</button>'
   }
   if (html !== lastLabels) {
     $('labels').innerHTML = html
@@ -516,6 +520,37 @@ function drawMap() {
   window.cycloneLayer?.draw()
 }
 let lastLabels = ''
+// Hanya raster peta yang berbaur. Waktu dan nilai tetap berasal dari langkah model.
+let forecastBlend = null
+function sameView(v) {
+  return v.lon === lon && v.lat === lat && v.k === k && v.w === w && v.h === h &&
+    v.layer === layer && v.grid === grid && !cameraMove && !window.satellite?.active
+}
+function stopBlend() {
+  if (!forecastBlend) return
+  const {canvas,animation} = forecastBlend
+  forecastBlend = null
+  animation?.cancel()
+  canvas.hidden = true
+}
+function advanceForecast(next, duration) {
+  stopBlend()
+  const canvas = $('blend')
+  if (canvas && next === step+1 && lastMap && !cameraMove && !lessMotion.matches && !document.hidden) {
+    const source = surface.canvas
+    if (canvas.width !== source.width) canvas.width = source.width
+    if (canvas.height !== source.height) canvas.height = source.height
+    canvas.getContext('2d').drawImage(source,0,0)
+    forecastBlend = {canvas, view:{lon,lat,k,w,h,layer,grid}, wind}
+  }
+  show(next)
+  if (!forecastBlend || !lastMap) return stopBlend()
+  const blend = forecastBlend
+  canvas.hidden = false
+  $('dock').style.setProperty('--frame-duration',duration+'ms')
+  blend.animation = canvas.animate([{opacity:1},{opacity:0}],{duration, easing:'ease-in-out'})
+  blend.animation.onfinish = () => { if (forecastBlend === blend) stopBlend() }
+}
 let cameraMove = null
 function stopCamera(keepPosition = false) {
   if (!cameraMove) return
@@ -581,6 +616,7 @@ function zoomButton(factor) {
 }
 function zoom(f, x = w / 2, y = h / 2) {
   if(f<1&&z<=1&&!worldMode()){
+    if (window.satellite?.active) return
     // IFS/AIFS hanya regional. Jangan ganti model diam-diam saat zoom.
     // GFS melanjutkan ke dunia tanpa melompat ke skala seluruh bumi.
     if(multi||model==='gfs')changeModel('world',!cycloneView?{view:{lon,lat,scale:k*f}}:null)
@@ -636,7 +672,7 @@ function resize() {
 }
 let flowFrame = 0
 function scheduleFlow() {
-  if (anim && wind && w && h && !document.hidden && !cameraMove) {
+  if (anim && wind && w && h && !document.hidden && !cameraMove && !window.satellite?.active) {
     if (!flowFrame) flowFrame = requestAnimationFrame(flow)
   } else if (flowFrame) {
     cancelAnimationFrame(flowFrame)
@@ -656,6 +692,8 @@ function flow(now) {
   air.lineWidth = 1.2
   const global = worldMode(), g = global ? WORLD : dataShape(grid)
   const {nx,ny} = g, centerY = merc(lat)
+  const previous = forecastBlend?.wind
+  const blend = previous && forecastBlend.animation?.effect.getComputedTiming().progress
   air.save()
   air.beginPath()
   air.rect(xpos(g.west), ypos(global ? 90 : T), k*(global ? 360 : E-W),
@@ -675,7 +713,14 @@ function flow(now) {
       return (A[n] * (1 - a) + A[n + 1] * a) * (1 - b) + (A[n + nx] * (1 - a) + A[n + nx + 1] * a) * b
     }
     const fine = global ? worldFineVector({lon:dx,lat:dy},times[step]) : null
-    const u = fine ? fine[0] : at(wind[0]), v = fine ? fine[1] : at(wind[1])
+    let u = fine ? fine[0] : at(wind[0]), v = fine ? fine[1] : at(wind[1])
+    if (!fine && blend != null && previous[0].length === wind[0].length) {
+      const a = at(previous[0]), b = at(previous[1])
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        u = a + (u-a)*blend
+        v = b + (v-b)*blend
+      }
+    }
     if (!Number.isFinite(u) || !Number.isFinite(v)) continue
     air.moveTo(p.x, p.y)
     // Longitude degrees are narrower at high latitude on the world map.
@@ -763,7 +808,7 @@ function mapEvents() {
   const controls = new ResizeObserver(() => {
     if (w && h && map.clientWidth === w && map.clientHeight === h) paint()
   })
-  for (const el of [$('layer-panel') || $('layers'),$('tools'),$('status'),$('scale'),$('notice'),$('credits')]) {
+  for (const el of [$('layer-panel') || $('layers'),$('tools'),$('status'),$('scale'),$('notice'),$('credits'),$('sat-info'),$('sat-legend')]) {
     if (el) controls.observe(el)
   }
   // Pindah monitor dapat mengubah DPR walau dimensi CSS tetap sama.
@@ -788,6 +833,7 @@ function mapEvents() {
   $('layers').onclick = (e) => {
     const el = e.target.closest('button')
     if (el && !el.disabled) {
+      window.satellite?.close()
       layer = +el.dataset.index
       field()
       window.explore?.drawTrend()
@@ -888,16 +934,18 @@ function mapEvents() {
     if (el) {
       // Di skala kecil label kota bisa menutupi poligon lain. Utamakan
       // koordinat yang diketuk. Aktivasi via keyboard tetap memilih kota.
-      if (e.detail) {
+      if (e.detail && !window.satellite?.active) {
         const box = map.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top
         if (window.bmkgNowcast?.atPoint({lon:toLon(x),lat:toLat(y)})) return pickPoint(x,y)
       }
-      const city = cities[+el.dataset.p], warn = window.bmkgNowcast?.atPoint(city)
+      const city = cities[+el.dataset.p], warn = !window.satellite?.active && window.bmkgNowcast?.atPoint(city)
       choose(city, true, !!warn)
       if (warn) window.bmkgNowcast.showPoint(warn)
     }
   }
   document.addEventListener('visibilitychange',scheduleFlow)
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera() })
-  lessMotion.addEventListener('change', () => { if (lessMotion.matches) stopCamera() })
+  lessMotion.addEventListener('change', () => {
+    if (lessMotion.matches) { stopCamera(); stopBlend() }
+  })
 }

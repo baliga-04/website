@@ -6,6 +6,16 @@ Cari wilayah atau ketik lintang dan bujur, misalnya `-5.3971, 105.2668`. Pilih *
 
 Preferensi disimpan di peramban ini, termasuk titik terakhir, koordinat, lima pilihan terakhir, tampilan peta dan pengaturan panel. GPS yang dipulihkan diberi nama **Lokasi terakhir**. Gunakan **Preferensi peta** untuk memperbarui GPS, menghapus riwayat atau mereset seluruh pilihan peta di perangkat bersama. Respons prakiraan tidak disimpan sebagai preferensi.
 
+## Satelit Himawari dan animasi waktu
+
+Pilih ikon **Satelit Himawari** di bawah tombol Lapisan atau buka [pratinjau satelit lokal](http://127.0.0.1:8125/website/#satelit) saat server pratinjau berjalan. Tampilan satelit memakai cakupan Indonesia. Tombol **Prakiraan** mengembalikan panel model. Menekan ikon lapisan model atau globe juga menutup satelit.
+
+Pilih **Inframerah** untuk siang dan malam, **Komposit** untuk melihat puncak awan dingin dengan warna, **Tampak** untuk cahaya matahari yang dipantulkan, atau **Uap air** untuk pola di troposfer atas. Warna komposit tidak menyatakan intensitas hujan. Tombol **Himawari · JMA** membuka penjelasan kanal. Sumber citra dan waktu pengamatan berasal dari [Japan Meteorological Agency](https://www.jma.go.jp/bosai/map.html#contents=himawari). [Pemindaian cakram penuh](https://www.data.jma.go.jp/mscweb/en/himawari89/space_segment/spsg_ahi.html) umumnya berselang 10 menit. Citra terbaru bisa terlambat atau tidak tersedia.
+
+Gunakan penggeser waktu dan tombol putar untuk 1, 3 atau 6 jam terakhir. Pilihan kecepatan tersedia pada 0,5×, 1× dan 2×. **Terbaru** memeriksa daftar waktu lagi dan mengikuti pembaruan selama tab terlihat. Peta menyusun ubin JMA sesuai posisi layar. Ketajaman dibatasi tingkat zoom sumber. Bingkai disimpan sementara di memori tab dan dilepas saat mode ditutup. Jika satu ubin gagal dimuat, citra lengkap sebelumnya tetap tampil beserta waktunya.
+
+Pemutaran memakai transisi visual di antara pengamatan berurutan. Perpindahan ke awal rentang dan jeda pemindaian yang panjang tidak dicampur. Jeda menghentikan animasi pada satu citra asli. Di mode prakiraan, angka, waktu dan satuan hujan tetap mengikuti langkah data GFS, IFS atau AIFS. Pengaturan kurangi gerakan di perangkat menonaktifkan transisi.
+
 ## Peringatan dini cuaca BMKG
 
 - **BMKG kini** menyalakan atau mematikan lapisan peringatan nasional. Lapisan aktif secara bawaan dan pilihan tersimpan di peramban bila penyimpanan tersedia. Batas merah dengan tepi putih menandai cakupan peringatan yang sedang berlaku. Angka di sakelar menghitung rilis yang bisa dipetakan secara nasional. Satu rilis bisa memiliki banyak poligon. Tanda tambah menunjukkan keterbatasan data dan tanda tanya berarti cakupan belum bisa dipastikan.

@@ -78,6 +78,8 @@ async function checkPanel(page) {
     }
   }
   const drag = async (distance, expected) => {
+    // Gunakan posisi pegangan setelah animasi pelepasan sebelumnya selesai.
+    await page.waitForFunction(() => !dockMotion)
     const b = await page.locator('#forecast-grip').boundingBox()
     await page.mouse.move(60, b.y + 9)
     await page.mouse.down()

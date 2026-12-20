@@ -336,9 +336,39 @@ function show(s) {
   $('status').title = meta ? 'Siklus terbaru '+stamp(meta.run*1000)+(frameRun!=null?' · Siklus waktu terpilih '+stamp(frameRun*1000):'')+(domain?' · '+domain:'') : 'Grid belum tersedia'
 }
 function play(run) {
-  clearInterval(playing)
+  if (playing) cancelAnimationFrame(playing)
+  playing = null
+  stopBlend()
+  $('dock').style.removeProperty('--frame-duration')
   if (run) { following = false; $('now').setAttribute('aria-pressed','false'); window.cycloneLayer?.draw() }
-  playing = run ? setInterval(() => show((step + 1) % times.length), 1550 / Number($('dock').dataset.speed)) : null
+  if (run) {
+    const duration = 1550 / Number($('dock').dataset.speed)
+    let due = performance.now() + duration
+    const prime = () => {
+      if (worldMode()) requestWorldDay(times[(step + 1) % times.length])
+    }
+    function tick(now) {
+      if (now >= due && !cameraMove) {
+        const next = (step + 1) % times.length
+        if (worldMode() && grid?.key === 'world' && !worldOverviewAt(times[next])) {
+          prime()
+          if (now - due > 12000 || grid.overviewFailed.has(dayIndex(grid,times[next]))) {
+            play(false)
+            toast('Prakiraan berikutnya belum tersedia. Putar lagi untuk mencoba kembali.')
+            return
+          }
+        } else {
+          if (next === 0) $('dock').style.setProperty('--frame-duration','0ms')
+          advanceForecast(next, duration * .82)
+          due = now + duration
+          prime()
+        }
+      }
+      playing = requestAnimationFrame(tick)
+    }
+    prime()
+    playing = requestAnimationFrame(tick)
+  }
   $('play').innerHTML =
     '<svg width="19" height="19" viewBox="0 0 20 20"><path fill="currentColor" d="' +
     (run ? 'M4 3h4v14H4zM12 3h4v14h-4z' : 'M5 2l13 8-13 8Z') +
@@ -347,6 +377,7 @@ function play(run) {
   $('play').setAttribute('aria-label', $('play').title)
 }
 function go(i, follow = false) {
+  window.satellite?.close()
   following = follow
   play(false)
   show(i)
@@ -637,6 +668,7 @@ async function details(tab = 'compare') {
   }
 }
 function openDialog(fn) {
+  window.satellite?.pause()
   finishLocation()
   play(false)
   fn()
@@ -653,6 +685,7 @@ function update() {
 let regionalSelection=null, regionalPrefer=false, regionalPinned=false
 function changeModel(next,transition=null) {
   if(!MODELS[next]||next===model)return
+  window.satellite?.close()
   stopCamera()
   const at=following?Date.now():times[step], wasWorld=worldMode()
   play(false); finishLocation(); detailRev++
@@ -722,6 +755,7 @@ function openObservation() {
     return
   }
   // Jangan tinggalkan koordinat jurnal di bilah alamat setelah tautan dipakai.
+  window.satellite?.close()
   history.replaceState(history.state, '', location.pathname + location.search)
   preferPoint = false
   if (point.world && !worldMode()) changeModel('world')
@@ -779,7 +813,7 @@ function init() {
   }
   $('play').onclick = () => play(!playing)
   $('extra').onclick = () => openDialog(details)
-  $('help').onclick = $('status').onclick = () => openDialog(info)
+  $('help').onclick = $('status').onclick = () => window.satellite?.active ? window.satellite.info() : openDialog(info)
   $('close').onclick = () => $('modal').close()
   $('modal').onclose = () => { if (!$('modal').open) detailRev++ }
   document.addEventListener('visibilitychange', () => {

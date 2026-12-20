@@ -18,6 +18,8 @@ Buka [peta lokal](http://127.0.0.1:8125/website/). Opsi `--pages` menyamakan pil
 
 ## Pengujian
 
+Uji `node tests/satelit.cjs` memakai Chrome dan koneksi langsung ke JMA. Secara bawaan server uji berada di port 8125. Skenario mencakup pemutaran prakiraan, keempat kanal satelit, perubahan rentang, jeda, posisi titik, ukuran ponsel, kegagalan ubin dan pengembalian waktu model. Catatan `median` dan `p95` adalah jeda callback animasi dalam milidetik pada perangkat uji. `phases` menghitung nilai transparansi yang teramati selama transisi.
+
 Untuk pengujian frontend, gunakan Playwright dengan Google Chrome terpasang. Modul Node `playwright` harus bisa ditemukan lewat node_modules atau NODE_PATH. Jalankan tes terhadap pratinjau lokal, bukan situs produksi. Tes menggunakan konteks terpisah, tidak membaca profil pengguna.
 
 ```powershell
