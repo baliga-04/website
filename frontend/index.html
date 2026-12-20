@@ -3,11 +3,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <link rel="stylesheet" href="cuaca/peringatan.css?v=3" />
-  <script defer src="cuaca/peringatan.js?v=lokasi3"></script>
+  <script defer src="cuaca/peringatan.js?v=jam1"></script>
   <title>Peta Cuaca Indonesia · ITERA</title>
   <link rel="icon" href="favicon.png" />
-  <link rel="stylesheet" href="cuaca/style.css?v=lokasi3" />
-  <link rel="stylesheet" href="cuaca/siklon.css?v=lokasi3" />
+  <link rel="stylesheet" href="cuaca/style.css?v=jam1" />
+  <link rel="stylesheet" href="cuaca/siklon.css?v=jam1" />
   <link rel="stylesheet" href="cuaca/global.css?v=1" />
   <body>
     <header>
@@ -95,8 +95,9 @@
     </main>
     <section id="dock">
       <div class="timeline">
-        <button id="play" aria-label="Putar waktu"></button><strong id="when"></strong
-        ><button id="now">Kini</button>
+        <button id="play" aria-label="Putar waktu"></button>
+        <div id="when"><small id="live-time"></small><span id="map-time"></span></div>
+        <button id="now">Kini</button>
         <div class="track">
           <input type="range" aria-label="Waktu peta" min="0" max="23" value="4" id="time" />
           <div id="ticks"></div>
@@ -125,12 +126,12 @@
       <button id="close" aria-label="Tutup"><i data-icon="close"></i></button>
       <div id="dialog-body"></div>
     </dialog>
-    <script src="cuaca/core.js?v=lokasi3"></script>
-    <script src="cuaca/validasi.js?v=lokasi3"></script>
-    <script src="cuaca/weather-tiles.js?v=lokasi3"></script>
-    <script src="cuaca/peta.js?v=lokasi3"></script>
-    <script src="cuaca/wilayah.js?v=lokasi3"></script>
-    <script src="cuaca/panel.js?v=lokasi3"></script>
-    <script defer src="cuaca/siklon.js?v=lokasi3"></script>
+    <script src="cuaca/core.js?v=jam1"></script>
+    <script src="cuaca/validasi.js?v=jam1"></script>
+    <script src="cuaca/weather-tiles.js?v=jam1"></script>
+    <script src="cuaca/peta.js?v=jam1"></script>
+    <script src="cuaca/wilayah.js?v=jam1"></script>
+    <script src="cuaca/panel.js?v=jam1"></script>
+    <script defer src="cuaca/siklon.js?v=jam1"></script>
   </body>
 </html>

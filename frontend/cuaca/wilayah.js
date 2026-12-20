@@ -166,7 +166,7 @@ function zonePanel() {
 }
 function worldPoint(lat,lon) {
   return {lat,lon,code:'',custom:true,world:true,offset:0,name:'Titik global',
-    path:lat.toFixed(2)+'°, '+lon.toFixed(2)+'° · UTC'}
+    path:lat.toFixed(2)+'°, '+lon.toFixed(2)+'°'}
 }
 function choose(p, focus = true, keepDock = false) {
   if(worldMode()&&!p.world) changeModel(worldModel)

@@ -216,9 +216,16 @@ let times = [],
   pointRev = 0,
   gridRev = 0
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';')
-const zone = () => worldMode() ? 'UTC' : ZONES[selected.offset],
+// Hanya zona yang tercakup kalender data. Timestamp sumber tetap UTC.
+const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const deviceOffset = ({'Asia/Jakarta':7,'Asia/Pontianak':7,'Asia/Makassar':8,
+  'Asia/Ujung_Pandang':8,'Asia/Jayapura':9})[deviceZone] || 0
+const zone = () => ZONES[timeOffset()],
   interval = (m = model) => ((m==='world'?worldModel:m) === 'aifs' ? 6 : 3)
-const timeOffset = () => worldMode() ? 0 : selected.offset
+const regionalOffset = p => p.empty ? (deviceOffset || 7) : p.offset
+const timeOffset = () => worldMode() ? (multi ? deviceOffset : 0) : regionalOffset(selected)
+// Tujuh tanggal lokal bisa melintasi delapan paket harian UTC.
+const utcDaySamples = () => times.filter((t,i) => !i || Math.floor(t/D)!==Math.floor(times[i-1]/D))
 const shift = (t) => new Date(t + timeOffset() * H)
 const day = (t) =>
   shift(t).toLocaleDateString('id-ID', {

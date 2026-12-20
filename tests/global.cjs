@@ -1,4 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
+process.env.TZ='UTC'
 const src=['core','validasi','wilayah','weather-tiles'].map(f=>fs.readFileSync('frontend/cuaca/'+f+'.js','utf8')).join('\n')
 vm.runInNewContext(src+`
 let z=1

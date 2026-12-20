@@ -96,6 +96,7 @@ assert.equal(zoneAt(1.5,1.5),null)
 assert.equal(zoneAt(0,2),null)
 assert.equal(zoneAt(3,3).offset,8)
 for(const z of [7,8,9]) {
+  selected.empty=false
   selected.offset=z
   assert.equal(clock(t), '0'+z+'.00')
   assert.equal(mid(t),t-z*H)

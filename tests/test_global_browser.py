@@ -58,7 +58,7 @@ class TestWorld(unittest.TestCase):
         cls.browser.close();cls.pw.stop()
 
     def page(self,width=1280,height=800,available=True,tiles_available=True):
-        p=self.browser.new_page(viewport={'width':width,'height':height},reduced_motion='reduce')
+        p=self.browser.new_page(timezone_id='UTC',viewport={'width':width,'height':height},reduced_motion='reduce')
         self.addCleanup(p.close)
         p.set_default_timeout(12000)
         errors=[]
@@ -91,7 +91,7 @@ class TestWorld(unittest.TestCase):
         p.wait_for_function("grid?.key==='world' && worldIslands.length>150")
         self.assertEqual(p.input_value('#model'),'gfs')
         self.assertEqual(p.evaluate('model'),'world')
-        self.assertIn('UTC',p.inner_text('#when'))
+        self.assertIn('UTC',p.inner_text('#map-time'))
         self.assertEqual(p.input_value('#time'),p.evaluate('String(step)'))
         self.assertFalse(p.locator('#layers [data-index="7"]').is_disabled())
         self.assertFalse(p.locator('#layers [data-index="8"]').is_disabled())
@@ -160,7 +160,7 @@ class TestWorld(unittest.TestCase):
         self.assertGreater(p.evaluate('z'),1)
         self.assertAlmostEqual(p.evaluate('lon'),exit_lon,places=1)
         self.assertEqual(p.evaluate('times[step]'),t)
-        self.assertIn('UTC',p.inner_text('#when'))
+        self.assertIn('UTC',p.inner_text('#map-time'))
         self.assertEqual(p.input_value('#model'),'gfs')
         self.assertEqual(p.evaluate('model'),'world')
 

@@ -99,9 +99,10 @@ function show(s) {
   }
   const now = Date.now()
   const state =
-    Math.abs(t - now) <= (interval() * H) / 2 ? 'Estimasi kini' : t < now ? 'Riwayat model' : 'Prakiraan'
-  $('when').textContent = stamp(t) + (!worldMode() && selected.uncertain ? ' ?' : '')
-  $('when').title = state
+    following ? 'Waktu terdekat' : t < now ? 'Riwayat model' : 'Prakiraan'
+  $('map-time').textContent = 'Peta · ' + stamp(t) + (!worldMode() && selected.uncertain ? ' ?' : '')
+  $('when').title = state + ' · ' + new Date(t).toISOString().slice(0,16).replace('T',' ') + ' UTC'
+  $('now').setAttribute('aria-pressed',String(following))
   $('time').value = step
   $('time').setAttribute('aria-valuetext', stamp(t))
   const pc = (100 * step) / (times.length - 1)
@@ -134,7 +135,7 @@ function show(s) {
 }
 function play(run) {
   clearInterval(playing)
-  if (run) { following = false; window.cycloneLayer?.draw() }
+  if (run) { following = false; $('now').setAttribute('aria-pressed','false'); window.cycloneLayer?.draw() }
   playing = run ? setInterval(() => show((step + 1) % times.length), 1550) : null
   $('play').innerHTML =
     '<svg width="19" height="19" viewBox="0 0 20 20"><path fill="currentColor" d="' +
@@ -150,8 +151,8 @@ function go(i, follow = false) {
 function sourcePanel() {
   const body = $('dialog-body')
   if(worldMode()){
-    body.innerHTML='<h2>'+MODELS.world+' global</h2><p>Open-Meteo · '+interval()+' jam UTC. Pratinjau 1°, tile 0,25° saat diperbesar. Grid Indonesia mengikuti model. Pilih ID untuk data desa.</p><button class="action" id="loadAllWorldDays">Muat overview semua hari</button>'
-    $('loadAllWorldDays').onclick=()=>{ $('modal').close();for(const t of times.filter((_,i)=>i%(24/interval())===0))requestWorldDay(t) }
+    body.innerHTML='<h2>'+MODELS.world+' global</h2><p>Open-Meteo · '+interval()+' jam · '+zone()+'. Pratinjau 1°, tile 0,25° saat diperbesar. Grid Indonesia mengikuti model. Pilih ID untuk data desa.</p><button class="action" id="loadAllWorldDays">Muat overview semua hari</button>'
+    $('loadAllWorldDays').onclick=()=>{ $('modal').close();for(const t of utcDaySamples())requestWorldDay(t) }
     return
   }
   body.innerHTML = '<h2>Sumber angka prakiraan</h2><p>Ringkasan, tabel, meteogram dan perbandingan selalu memakai pilihan yang sama. Data yang hilang ditandai –.</p>' +
@@ -170,7 +171,7 @@ function sourcePanel() {
 function info() {
   const meta = grid?.meta
   if(worldMode()){
-    $('dialog-body').innerHTML='<h2>'+MODELS.world+' global</h2><p>Data model Open-Meteo · '+interval()+' jam UTC. Riwayat berasal dari prakiraan terdahulu. Grid dunia 0,25° dengan pratinjau 1°. Zona waktu lokal aktif di peta Indonesia. BMKG hanya mencakup Indonesia.</p><p>Batas negara Natural Earth. '+(meta?'Siklus '+stamp(meta.run*1000):'Grid belum tersedia')+'</p><button class="action" id="reload">Muat ulang data</button>'
+    $('dialog-body').innerHTML='<h2>'+MODELS.world+' global</h2><p>Data model Open-Meteo · '+interval()+' jam · '+zone()+'. Riwayat berasal dari prakiraan terdahulu. Grid dunia 0,25° dengan pratinjau 1°. Kini memilih waktu model terdekat, yang bisa lebih awal atau lebih akhir dari jam perangkat. Data ini adalah estimasi model. Peta global mengikuti zona perangkat Indonesia atau UTC di luar Indonesia. BMKG hanya mencakup Indonesia.</p><p>Batas negara Natural Earth. '+(meta?'Siklus '+stamp(meta.run*1000):'Grid belum tersedia')+'</p><button class="action" id="reload">Muat ulang data</button>'
     $('reload').onclick=()=>{$('modal').close();update()}
     return
   }
@@ -320,7 +321,7 @@ async function compareModels(result, id, p, t) {
   }
 }
 async function details(tab = 'compare') {
-  if(worldMode()) {tab='graph';for(const t of times.filter((_,i)=>i%(24/interval())===0))requestWorldDay(t)}
+  if(worldMode()) {tab='graph';for(const t of utcDaySamples())requestWorldDay(t)}
   const id = ++detailRev,
     p = selected,
     t = times[step]
@@ -432,7 +433,7 @@ function update() {
 let regionalSelection=null, regionalPrefer=false, regionalPinned=false
 function changeModel(next,transition=null) {
   if(!MODELS[next]||next===model)return
-  const at=transition?times[step]:following?Date.now():times[step], wasWorld=worldMode()
+  const at=following?Date.now():times[step], wasWorld=worldMode()
   play(false); finishLocation(); detailRev++
   regionalZoomRequested=false
   if(next==='world'){
@@ -472,9 +473,20 @@ function changeModel(next,transition=null) {
   period();step=nearest(at);refreshRows()
   if(!transition?.data)loadMap()
   if(!worldMode())loadPoint(true)
-  if(transition&&times[step]!==at)toast('Waktu di luar jendela mode baru; frame terdekat ditampilkan.')
+  if(!following&&transition&&times[step]!==at)toast('Waktu di luar jendela mode baru; frame terdekat ditampilkan.')
+}
+function updateClock() {
+  const d = new Date(Date.now())
+  const digits = n => String(n).padStart(2,'0')
+  const label = 'Kini ' + digits(d.getHours()) + '.' + digits(d.getMinutes()) + ' ' +
+    (deviceOffset ? ZONES[deviceOffset] : (deviceZone === 'UTC' ? 'UTC' : 'lokal'))
+  const el = $('live-time')
+  if(el.textContent !== label) el.textContent = label
+  el.title = 'Jam perangkat · ' + deviceZone
 }
 function init() {
+  updateClock()
+  $('now').title = 'Ikuti waktu model terdekat dengan jam perangkat'
   period()
   step = nearest(Date.now())
   mapEvents()
@@ -495,12 +507,12 @@ function init() {
   $('now').onclick = () => go(nearest(Date.now()), true)
   $('model').onchange = (e) => {
     if(!multi||!worldMode())return changeModel(e.target.value)
-    const at=times[step]
+    const at=following?Date.now():times[step]
     play(false);detailRev++;gridRev++;grid=null;wind=null
     worldModel=e.target.value
     MODELS.world=MODELS[worldModel]
     period();step=nearest(at);refreshRows();loadMap()
-    if(times[step]!==at)toast('Jam model berbeda. Waktu terdekat dipilih.')
+    if(!following&&times[step]!==at)toast('Jam model berbeda. Waktu terdekat dipilih.')
   }
   $('play').onclick = () => play(!playing)
   $('collapse').onclick = () => {
@@ -517,18 +529,17 @@ function init() {
   $('modal').onclose = () => { if (!$('modal').open) detailRev++ }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) play(false)
-    else update()
+    else { updateClock(); update() }
   })
-  let currentDay = mid(Date.now()),
-    lastUpdate = Date.now()
+  let lastUpdate = Date.now()
   setInterval(() => {
     if (document.hidden) return
-    if (mid(Date.now()) !== currentDay || Date.now() - lastUpdate >= 900000) {
-      currentDay = mid(Date.now())
+    updateClock()
+    if (mid(Date.now()) - 3 * D !== mid(times[0]) || Date.now() - lastUpdate >= 900000) {
       lastUpdate = Date.now()
       update()
     } else if (!$('modal').open && following && nearest(Date.now()) !== step) show(nearest(Date.now()))
-  }, 30000)
+  }, 1000)
   new ResizeObserver(() => {
     resize()
     reveal()

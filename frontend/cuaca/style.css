@@ -1575,3 +1575,19 @@ canvas {
 #dock.no-location #use-device{margin:0;flex-shrink:0}
 #dock.no-location #keys,#dock.no-location #table{display:none}
 #dock.no-location #extra{opacity:.45;cursor:default}
+
+#when { line-height: 1.35; max-width: none; white-space: nowrap; font-variant-numeric: tabular-nums }
+#live-time, #map-time { display: block }
+#live-time { font-size: 12px; color: #ffcf70 }
+#map-time { font-size: 13px }
+@media (max-width: 900px) {
+  #live-time, #map-time { font-size: 11px }
+}
+@media (max-width: 480px) {
+  #map-time { font-size: 10px }
+}
+@media (max-width: 380px) {
+  #when { line-height: 1.2 }
+  #extra { padding-inline: 4px }
+  #map-time { white-space: normal }
+}

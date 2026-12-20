@@ -253,7 +253,7 @@ window.bmkgNowcast = (() => {
     if (!panel) return
     const scroll = panel.scrollTop
     const opened = new Set([...panel.querySelectorAll('details[open]')].map(d => d.dataset.key))
-    const localZone = worldMode()?0:selected.offset
+    const localZone = timeOffset()
     const loc = '<div class="warn-place' + (hits.length ? ' warn-hit' : '') + '">' +
       '<strong>' + esc(selected.name) + '</strong><div>' + esc(status) + '</div></div>'
     const issue = stale ? (loading ? '' : '<p class="warn-missing">Peringatan terkini belum dapat diperiksa. Buka laman resmi BMKG atau coba lagi.</p>') :

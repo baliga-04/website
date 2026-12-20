@@ -83,7 +83,7 @@ function scheduleWeatherTiles() {
     if(current)wanted.set(current.id,current)
     for(const s of visibleWeather())wanted.set(s.id,s)
     // Deret satu titik (7 hari) untuk tabel dan meteogram, bukan seluruh viewport untuk semua waktu.
-    for(const t of times.filter((_,i)=>i%(24/interval())===0)){
+    for(const t of utcDaySamples()){
       const s=weatherSpec(selected,t); if(s)wanted.set(s.id,s)
     }
     weatherWanted=wanted
@@ -181,7 +181,7 @@ function requestWorldDay(t){
     if(grid===owner){console.warn('Overview',e.message);toast('Overview hari ini belum tersedia. Coba muat ulang.')}
   })
 }
-// Mode dunia tetap UTC hingga transisi Indonesia aman. Grid regional hanya dipakai jika paket dan waktu sama.
+// Grid regional hanya dipakai jika paket dan waktu sama.
 const REGIONAL_ZOOM=8
 let autoRegional=null,autoRegionalTask=null,autoRegionalOwner=null,autoRegionalFailed=0,autoRegionalCatalog=null
 let regionalZoomRequested=false,regionalSwitchQueued=false
@@ -201,7 +201,8 @@ function regionalTransition(){
   if(!d||toLon(0)<W||toLon(w)>E||toLat(h)<S||toLat(0)>T)return null
   const inside=p=>p.lon>=W&&p.lon<=E&&p.lat>=S&&p.lat<=T
   const p=selected.empty?selected:inside(selected)?(selected.world?freePoint(selected.lat,selected.lon):selected):freePoint(lat,lon)
-  const start=Math.floor((Date.now()+p.offset*H)/D)*D-p.offset*H-3*D
+  const delta=regionalOffset(p)*H
+  const start=Math.floor((Date.now()+delta)/D)*D-delta-3*D
   if(t<start||t>=start+7*D)return null // Pertahankan frame jika di luar periode lokal.
   return {view:{lon,lat,scale:k},data:d,catalog:autoRegionalCatalog,selection:p}
 }

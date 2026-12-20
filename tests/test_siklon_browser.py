@@ -27,8 +27,8 @@ class TestUI(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.browser.close(); cls.pw.stop()
-    def page(self,d,viewport=None):
-        p=self.browser.new_page(viewport=viewport or {'width':1280,'height':800},reduced_motion='reduce')
+    def page(self,d,viewport=None,timezone_id=None):
+        p=self.browser.new_page(timezone_id=timezone_id or 'UTC',viewport=viewport or {'width':1280,'height':800},reduced_motion='reduce')
         self.addCleanup(p.close)
         p.set_default_timeout(8000)
         errors=[]
@@ -44,9 +44,46 @@ class TestUI(unittest.TestCase):
             r.abort()
         p.route('**/*',route)
         p.add_init_script(f'Date.now=()=>{NOW}*1000')
+        if timezone_id: p.add_init_script('globalThis.multiWeather=true')
         p.goto(URL)
         p.wait_for_function("document.querySelector('#cyclone-list b').innerText!=='…'")
         return p
+
+    def test_device_clock(self):
+        for tz,label,wall,gfs,aifs in [
+            ('Asia/Jakarta','WIB','15.41','16.00','13.00'),
+            ('Asia/Makassar','WITA','16.41','17.00','14.00'),
+            ('Asia/Jayapura','WIT','17.41','18.00','15.00'),
+            ('UTC','UTC','08.41','09.00','06.00')]:
+            with self.subTest(tz=tz):
+                p=self.page(fixture(),timezone_id=tz)
+                p.evaluate("Date.now=()=>Date.parse('2026-12-20T08:41Z');updateClock();update()")
+                self.assertIn(wall+' '+label,p.inner_text('#live-time'))
+                p.click('#world-view')
+                for model,stamp in [('gfs',gfs),('aifs',aifs),('ifs',gfs)]:
+                    p.select_option('#model',model)
+                    self.assertIn(stamp+' '+label,p.inner_text('#map-time'))
+                    self.assertIn(label,p.inner_text('#keys'))
+                    self.assertEqual(p.evaluate('utcDaySamples().length'),7 if tz=='UTC' else 8)
+                if label=='WIB':
+                    p.evaluate("Date.now=()=>Date.parse('2026-12-20T09:15Z')")
+                    p.select_option('#model','aifs')
+                    self.assertIn('19.00 WIB',p.inner_text('#map-time'))
+                    p.evaluate('go(0)')
+                    before=p.inner_text('#map-time')
+                    p.wait_for_function("document.querySelector('#live-time').textContent.includes('16.15')")
+                    self.assertEqual(p.inner_text('#map-time'),before)
+                    p.click('#now')
+                    self.assertIn('19.00 WIB',p.inner_text('#map-time'))
+                for width in (320,390,768,1280):
+                    p.set_viewport_size({'width':width,'height':800})
+                    self.assertTrue(p.evaluate("""() => {
+                        const b=id=>document.getElementById(id).getBoundingClientRect()
+                        return b('map-time').right<=b('now').left &&
+                          (innerWidth>650 || b('map-time').bottom<=b('time').top+12) &&
+                          document.querySelector('#map-time').scrollWidth<=b('when').width+1
+                    }"""),width)
+                p.close()
 
     def test_toggle_points_detail_timeline(self):
         p=self.page(fixture())
