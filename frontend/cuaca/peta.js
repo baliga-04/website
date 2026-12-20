@@ -215,12 +215,48 @@ function reliefTile(l, x, y) {
   img.src = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + id + '.png'
   return null
 }
+// Bingkai koordinat di luar cakupan model. Jangan warnai area tanpa data
+// dengan warna dari skala prakiraan.
+function drawMargins(c) {
+  const left = xpos(W), right = xpos(E), top = ypos(T), bottom = ypos(S)
+  if (left <= 0 && right >= w && top <= 0 && bottom >= h) return
+  c.save()
+  c.beginPath()
+  c.rect(0, 0, w, h)
+  c.rect(left, top, right - left, bottom - top)
+  c.clip('evenodd')
+  c.strokeStyle = '#96bfd424'
+  c.fillStyle = '#b8cedb'
+  c.font = '10px system-ui'
+  c.textAlign = 'center'
+  c.textBaseline = 'middle'
+  c.beginPath()
+  for (let x = -180; x <= 180; x += 10) {
+    const px = Math.round(xpos(x)) + 0.5
+    if (px < 0 || px > w) continue
+    c.moveTo(px, 0)
+    c.lineTo(px, h)
+    if (px > left + 16 && px < right - 16 && bottom < h - 110)
+      c.fillText(Math.abs(x) + (x < 0 ? '°BB' : '°BT'), px, bottom + 15)
+  }
+  for (let y = -80; y <= 80; y += 10) {
+    const py = Math.round(ypos(y)) + 0.5
+    if (py < 0 || py > h) continue
+    c.moveTo(0, py)
+    c.lineTo(w, py)
+    if (left > 58 && py > top + 12 && py < Math.min(bottom - 12, h - 95))
+      c.fillText(Math.abs(y) + (y < 0 ? '°LS' : y > 0 ? '°LU' : '°'), left - 30, py)
+  }
+  c.stroke()
+  c.restore()
+}
 function terrain() {
   if (!k) return
   const c = surface
   const [west,south,east,north] = mapBounds()
-  c.fillStyle = cycloneView || worldMode() ? '#52768c' : '#327f9d'
+  c.fillStyle = '#193748'
   c.fillRect(0, 0, w, h)
+  if (!worldMode() && !cycloneView) drawMargins(c)
   c.save()
   c.beginPath()
   if(worldMode()) c.rect(xpos(-180),ypos(90),k*360,ypos(-90)-ypos(90))
@@ -321,7 +357,7 @@ function paint() {
   if (pinned && sx > 0 && sx < w && sy > 0 && sy < h) {
     const compact = w <= 650 && h < 350
     // Leave room for the scale when the forecast is open on a small phone.
-    const y = compact ? clamp(sy < 165 ? sy + 48 : sy - 15, 143, h - 59)
+    const y = compact ? clamp(sy < 165 ? sy + 48 : sy - 15, 143, h - (w <= 370 ? 54 : 59))
       : sy < (w < 650 ? 167 : 110) ? sy + 70 : sy - 19
     const tagHalf = Math.max(115, selected.name.length * 4.6 + 68)
     const tx = clamp(sx, w > 650 && sy < 460 ? 225 : tagHalf, w - tagHalf)

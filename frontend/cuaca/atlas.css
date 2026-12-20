@@ -260,3 +260,16 @@ main #layers button[aria-pressed=true] {
   #dock:not(.mini) #detail {max-height:32dvh;overflow-y:auto}
   #dock:not(.mini) #summary {min-height:53px}
 }
+@media (max-height:700px) and (max-width:370px) {
+  /* Keep both warning switches on one row above the selected location. */
+  main .map-keys {display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:stretch}
+  main .map-keys #status {grid-column:1 / -1;justify-self:start}
+  main #bmkg-layer, .cyclone-controls button {padding-inline:4px;gap:3px;font-size:10px}
+  .cyclone-controls {align-items:stretch}
+  #cyclone-layer span {white-space:normal}
+  #cyclone-layer i {width:24px;height:16px;flex:none}
+  #cyclone-layer i::before {width:10px;height:10px}
+  #cyclone-layer[aria-checked=true] i::before {transform:translateX(8px)}
+  #cyclone-list {min-width:26px;justify-content:center}
+  #cyclone-list span[aria-hidden] {display:none}
+}
