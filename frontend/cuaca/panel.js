@@ -81,7 +81,7 @@ function show(s) {
     c = v?.[5]
   const z = zone() + (!worldMode() && selected.uncertain ? ' ?' : !worldMode() && selected.manual ? ' •' : '')
   if(selected.empty){
-    $('summary').innerHTML='<div><h2>Pilih lokasi</h2><p>Klik peta, cari wilayah, atau gunakan lokasi perangkat.</p></div><button class="action" id="use-device">Lokasi saya</button>'
+    $('summary').innerHTML='<div><h2>Pilih lokasi</h2><p>Ketuk peta atau cari wilayah untuk melihat prakiraan.</p></div><button class="action" id="use-device">' + icon('center') + 'Lokasi saya</button>'
     $('use-device').onclick=()=>$('center').click()
   }else{
   $('summary').innerHTML =

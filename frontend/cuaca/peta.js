@@ -319,7 +319,10 @@ function paint() {
   ]
   let html = ''
   if (pinned && sx > 0 && sx < w && sy > 0 && sy < h) {
-    const y = sy < (w < 650 ? 167 : 110) ? sy + 70 : sy - 19
+    const compact = w <= 650 && h < 350
+    // Leave room for the scale when the forecast is open on a small phone.
+    const y = compact ? clamp(sy < 165 ? sy + 48 : sy - 15, 143, h - 59)
+      : sy < (w < 650 ? 167 : 110) ? sy + 70 : sy - 19
     const tagHalf = Math.max(115, selected.name.length * 4.6 + 68)
     const tx = clamp(sx, w > 650 && sy < 460 ? 225 : tagHalf, w - tagHalf)
     avoid.unshift([tx - tagHalf - 10, y - 48, tx + tagHalf + 10, y + 26])
@@ -527,7 +530,7 @@ function mapEvents() {
   $('center').onclick = locateDevice
   $('center').insertAdjacentHTML(
     'afterend',
-    '<button id="national" title="Seluruh Indonesia" aria-label="Seluruh Indonesia">ID</button><button id="world-view" aria-label="Seluruh dunia" title="Seluruh dunia" aria-pressed="false">🌐</button>',
+    '<button id="national" title="Seluruh Indonesia" aria-label="Seluruh Indonesia">ID</button><button id="world-view" aria-label="Seluruh dunia" title="Seluruh dunia" aria-pressed="false"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.4" ry="10"/><path d="M2 12h20"/></svg></button>',
   )
   $('national').onclick = () => {
     finishLocation()

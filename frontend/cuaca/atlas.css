@@ -1,0 +1,262 @@
+/* Navigasi peta dan prakiraan memakai satu palet. Warna data tetap mengikuti legenda. */
+:root {
+  --navy: #112c3a;
+  --blue: #0b5875;
+  --ink: #102936;
+  --accent: #ffbf45;
+  --line: #d0dce1;
+  --shadow: 0 1px 3px #00233430, 0 4px 14px #08243420;
+}
+header {
+  color: #fff;
+  background: var(--ink);
+  padding: 0 clamp(12px, 1.6vw, 28px);
+  height: 68px;
+  gap: clamp(10px, 1.45vw, 28px);
+  border-bottom: 1px solid #ffffff29;
+  box-shadow: none;
+}
+header .brand {
+  display: flex;
+  gap: 11px;
+  font-size: clamp(16px, 1.32vw, 21px);
+  font-weight: 750;
+  letter-spacing: -.045em;
+}
+header .brand > svg {flex:none}
+.brand small {
+  margin-top: 2px;
+  font-size: 10px;
+  color: #a8c9d6;
+  letter-spacing: .19em;
+}
+header .lookup {
+  flex: 1;
+  min-width: 0;
+  max-width: 535px;
+  margin: auto;
+  border-radius: 7px;
+  height: 40px;
+  background: #ffffff0d;
+  color: #cfe1e7;
+  border: 1px solid #ffffff35;
+}
+.lookup input {color: white; font-size: 14px}
+.lookup input::placeholder {color:#c2d4db}
+.lookup:focus-within {border-color:#ffbf45; box-shadow:none}
+.lookup kbd {background:none; border-color:#ffffff42; border-radius:3px; font-size:12px}
+#hits {color:var(--ink); border-radius:6px}
+.about {gap:10px; color:white; font-size:13px}
+.about #warnings, header #model, .about #help {border-radius:6px; height:38px}
+header #model {width:135px; padding-block:0; background-color:#f4f8f9; font-size:13px}
+.about #help {background:transparent; width:30px; color:#d6e6ee}
+.about #help:hover {color:var(--accent)}
+header .identcloud {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex:none;
+  gap:9px;
+  font-size:14px;
+  font-weight:750;
+  color:#142d39;
+  background:#ffc458;
+  letter-spacing:-.02em;
+  padding:0 14px;
+  height:39px;
+  text-decoration:none;
+  border-radius:6px;
+}
+.identcloud:focus-visible, header select:focus-visible {outline:3px solid white;outline-offset:2px}
+.identcloud:hover {background:#ffda87}
+.identcloud > svg {width:14px; margin-left:3px}
+#layers, #scale, #status, #tools>div, #tools>button, #bmkg-layer, .cyclone-controls button,
+#message, #notice, #probe, .tag, #alert-layer, #warn-tip {border-radius:6px}
+main #layers {background:#e2e9ec;padding:0;gap:1px;overflow:hidden}
+main #layers button {
+  background:#fbfcfc;
+  border-radius:0;
+  color:#274352;
+  font-weight:650;
+  transition:background .12s;
+}
+main #layers button:hover {background:#deedf2}
+main #layers button[aria-pressed=true] {
+  color:#112c3a;
+  background:#ffc458;
+  font-weight:800;
+}
+#layers svg {width:21px;height:21px;stroke-width:1.75}
+#tools {gap:7px}
+#tools button {color:var(--ink)}
+#tools button:hover {background:#fff0cd}
+#tools #anim[aria-pressed=true], #tools #center.located, #tools #world-view[aria-pressed=true] {
+  background:var(--ink);
+  color:#ffd078;
+}
+#tools #national {font-size:13px;letter-spacing:.06em;font-weight:800}
+.map-keys #status, #scale, #probe {background:#0e2634f2}
+#credits {font-size:11px}
+#scale {font-size:13px;padding:9px 12px}
+#scale .strip {height:7px;border-radius:1px}
+#scale .numbers {font-size:11px}
+.city {font-weight:650;font-size:14px}
+.city span {font-weight:750;font-size:13px;font-variant-numeric:tabular-nums}
+.city span:empty {display:none}
+.city:before {width:4px;height:4px}
+.cyclone-controls {gap:0}
+.cyclone-controls button:first-child {border-radius:6px 0 0 6px}
+.cyclone-controls button:last-child {border-radius:0 6px 6px 0;border-left-color:var(--line)}
+.timeline {background:var(--ink); font-variant-numeric:tabular-nums}
+.timeline :is(#extra,#now,#collapse), #dock .action, #tabs button, #modal .action, .source-tools button {border-radius:5px}
+#play {border-radius:50%}
+#time {height:4px}
+#ticks {left:0;right:0}
+#dock.no-location #summary {flex-flow:row nowrap; align-items:center;justify-content:flex-start;padding:13px 22px;gap:16px}
+#dock.no-location #summary>div {display:flex;gap:16px;align-items:baseline}
+#dock.no-location #summary h2 {white-space:nowrap;margin:0;letter-spacing:-.035em}
+#dock.no-location #summary p {font-size:13px;color:#445f70}
+#dock.no-location #use-device {
+  display:flex;align-items:center;gap:8px;
+  margin:0 0 0 auto;background:#fff;color:var(--ink);
+  border:1px solid #aec1ca;font-size:13px;font-weight:700;padding:9px 14px;
+}
+#dock.no-location #use-device:hover {background:#eef5f7}
+#use-device svg {width:17px;height:17px}
+#table,#keys {font-variant-numeric:tabular-nums}
+#table .date {background:#edf2f4}
+#table .slot[aria-pressed=true] {background:#fff3d4;box-shadow:inset 0 3px var(--accent)}
+#modal {border-radius:10px}
+@media (min-width:900px) {
+  main #layers, main .map-keys, main #tools {top:14px}
+  main #layers {left:14px}
+  main #layers button {height:clamp(40px,7.6vh,54px)}
+  main #tools {right:14px}
+  main .map-keys {right:68px;gap:6px}
+  main #scale {left:14px;bottom:14px}
+  #bmkg-layer,.cyclone-controls button {font-size:12px}
+}
+@media (min-width:651px) and (max-width:899px) {
+  main #layers {overflow-y:auto; flex-direction:column}
+  main #layers button {min-height:43px}
+  header .brand div {display:none}
+  header .brand svg {width:35px}
+  header #model {width:119px}
+  header .lookup {padding:0 9px}
+  header .identcloud {padding:0 10px}
+  header .identcloud i {display:none}
+  .about {gap:6px}
+}
+@media (max-width:650px) {
+  header {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    grid-template-rows:35px 36px;
+    height:94px;
+    gap:7px 9px;
+    padding:7px 10px 9px;
+  }
+  header .brand {display:flex;gap:7px;font-size:15px;width:auto}
+  header .brand div {display:block}
+  header .brand svg {width:30px;height:29px}
+  .brand small {display:none}
+  header .identcloud {grid-area:1/2;justify-self:end;height:32px;padding:0 10px;gap:7px;font-size:13px}
+  .identcloud i svg {width:17px}
+  .identcloud > svg {width:12px;margin-left:0}
+  header .lookup {position:static;margin:0;width:100%;height:36px;gap:5px;padding:0 8px}
+  .lookup input {font-size:13px}
+  .about {gap:6px}
+  header #model {width:111px;font-size:12px;padding-left:7px;padding-right:17px;background-position:right 3px center}
+  header .about #warnings,header .about #help,header #model {height:34px}
+  header .about #help {width:25px}
+  main #layers {overflow-x:auto;overflow-y:hidden;top:8px;left:8px;right:8px;width:auto;padding:0}
+  main #layers button {height:47px;min-width:60px;flex:1 0 60px;font-size:11px;gap:2px}
+  main #layers svg {width:19px;height:19px}
+  main .map-keys {top:62px;left:8px;gap:4px}
+  main #tools {top:63px;right:8px;gap:5px}
+  .city,.city span {font-size:12px}
+  #scale {min-width:0;padding:6px 8px;bottom:8px;left:8px;font-size:11px}
+  #scale .numbers {font-size:10px;gap:5px}
+  #credits {display:block;max-width:calc(100% - 217px);font-size:10px;bottom:8px;right:8px}
+  #dock.no-location #summary {gap:10px;padding:10px 12px}
+  #dock.no-location #summary>div {display:block;flex:1}
+  #dock.no-location #summary h2 {font-size:14px}
+  #dock.no-location #summary p {font-size:11px;line-height:1.4;margin-bottom:0}
+  #dock.no-location #use-device {font-size:12px;gap:5px;padding:9px}
+  #ticks {left:1px;right:1px}
+}
+@media (max-width:380px) {
+  header {padding-inline:7px;column-gap:6px}
+  header .brand {font-size:13px;gap:5px}
+  header .brand svg {width:26px}
+  header .identcloud {padding:0 7px;font-size:12px}
+  .identcloud i {display:none}
+  .about {gap:4px}
+  header #model {width:96px;font-size:11px}
+  #dock.no-location #summary {padding:8px;gap:6px}
+  #dock.no-location #use-device {font-size:11px;padding:8px}
+  #credits {max-width:calc(100% - 201px)}
+  .timeline {padding-inline:6px}
+}
+@media (max-width:650px) and (max-height:700px) {
+  header {height:81px;grid-template-rows:29px 33px;padding-block:5px 7px}
+  header .lookup {height:33px}
+  header .identcloud {height:28px}
+  main #tools {gap:3px;top:60px;right:6px}
+  main #tools button {width:30px;height:30px}
+  main #layers button {height:42px}
+  main .map-keys {top:55px}
+  main #scale {bottom:5px;padding:4px 6px}
+  #credits {bottom:5px;max-width:calc(100% - 225px);right:44px;font-size:9px;line-height:1.25}
+  #dock.no-location #summary {padding-block:6px}
+  #dock.no-location #summary p {display:none}
+  .tag {font-size:12px;padding:5px 8px;gap:6px}
+  .tag b {font-size:12px}
+  .tag span {max-width:112px}
+}
+@media (max-height:540px) {
+  header {height:50px}
+  #tools {gap:3px}
+  main #tools button {height:30px}
+  #dock.no-location #summary {padding-block:5px}
+  #dock.no-location #summary p {display:none}
+}
+@media (max-height:540px) and (max-width:650px) {
+  header {height:80px;grid-template-rows:30px 32px;row-gap:5px}
+  main #tools {overflow:auto;max-height:calc(100% - 80px)}
+}
+@media (max-height:635px) and (max-width:650px), (max-height:495px) and (min-width:651px) {
+  main #tools {
+    display:grid;
+    grid-template-columns:repeat(2,30px);
+    gap:3px;
+    right:6px;
+    max-height:calc(100% - 65px);
+    overflow:auto;
+  }
+  main #tools > div {display:contents}
+  main #tools button {
+    width:30px;
+    height:30px;
+    border-radius:4px;
+    background:#fff;
+    box-shadow:none;
+  }
+  main #tools svg {width:18px;height:18px}
+  main .map-keys {max-width:calc(100% - 84px)}
+  main #credits {right:8px;bottom:4px}
+}
+@media (max-height:495px) and (min-width:651px) {
+  main #tools {top:8px}
+  main .map-keys {right:79px;max-width:calc(100% - 182px)}
+  main #layers {overflow-y:auto}
+  #dock #summary {justify-content:flex-start;overflow:auto;padding:8px 12px}
+  #summary .temp svg {width:32px;height:32px}
+  #summary .temp {font-size:22px}
+}
+@media (max-height:635px) and (max-width:650px) {
+  main #tools {top:56px}
+  main .map-keys #status, main #bmkg-layer, .cyclone-controls button {font-size:10px;padding:3px 5px;min-height:26px}
+  #dock:not(.mini) #detail {max-height:32dvh;overflow-y:auto}
+  #dock:not(.mini) #summary {min-height:53px}
+}
