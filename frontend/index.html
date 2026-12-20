@@ -7,7 +7,7 @@
   <title>Peta Cuaca Indonesia · ITERA</title>
   <link rel="icon" href="favicon.png" />
   <link rel="stylesheet" href="cuaca/style.css?v=tahap1-lokasi" />
-  <link rel="stylesheet" href="cuaca/siklon.css?v=1" />
+  <link rel="stylesheet" href="cuaca/siklon.css?v=tropis2" />
   <link rel="stylesheet" href="cuaca/global.css?v=1" />
   <body>
     <header>
@@ -55,7 +55,7 @@
       >
         <canvas id="base"></canvas><canvas id="flow"></canvas>
         <div id="labels"></div>
-        <div id="cyclone-markers" aria-label="Posisi sistem tropis JTWC"></div>
+        <div id="cyclone-markers" aria-label="Area pantauan JTWC"></div>
       </div>
       <nav id="layers" aria-label="Parameter peta"></nav>
       <div id="tools">
@@ -85,11 +85,10 @@
         </button>
         <span id="bmkg-layer-info" role="status"></span>
         <div class="cyclone-controls">
-          <button id="cyclone-layer" type="button" role="switch" aria-checked="false" title="Tampilkan posisi siklon dan gangguan tropis JTWC"><i aria-hidden="true"></i><span>Siklon kini</span></button>
-          <button id="cyclone-list" type="button" aria-haspopup="dialog" title="Daftar dan informasi siklon JTWC" aria-label="Informasi siklon JTWC"><span aria-hidden="true">🌀</span><b>…</b><span class="cyclone-sr">Rincian siklon</span></button>
+          <button id="cyclone-layer" type="button" role="switch" aria-checked="false" title="Tampilkan area pantauan JTWC"><i aria-hidden="true"></i><span>Pantau tropis</span></button>
+          <button id="cyclone-list" type="button" aria-haspopup="dialog" title="Daftar dan informasi pantauan JTWC" aria-label="Informasi pantauan JTWC"><span aria-hidden="true">◎</span><b>…</b><span class="cyclone-sr">Rincian pantauan</span></button>
         </div>
         <span id="cyclone-status" role="status" class="cyclone-sr"></span>
-        <span id="cyclone-domain" hidden>Regional · garis putus: batas grid cuaca</span>
       </div>
       <div id="message" hidden role="status"></div>
       <div id="notice">Memuat peta Indonesia…</div>
@@ -129,9 +128,9 @@
     <script src="cuaca/core.js?v=multi1"></script>
     <script src="cuaca/validasi.js?v=multi1"></script>
     <script src="cuaca/weather-tiles.js?v=multi1"></script>
-    <script src="cuaca/peta.js?v=multi1"></script>
+    <script src="cuaca/peta.js?v=tropis2"></script>
     <script src="cuaca/wilayah.js?v=multi1"></script>
     <script src="cuaca/panel.js?v=multi1"></script>
-    <script defer src="cuaca/siklon.js?v=multi1"></script>
+    <script defer src="cuaca/siklon.js?v=tropis2"></script>
   </body>
 </html>

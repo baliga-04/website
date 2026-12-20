@@ -58,6 +58,19 @@ def download(url):
         raise ValueError('Respons bukan buletin teks')
     return data.decode('utf-8-sig',errors='strict').upper()
 
+def environment(text):
+    """Only explicit present-environment ranges from this advisory entry."""
+    result={}
+    patterns={
+        'shear':(r'(?:HIGH |STRONG |LOW |WEAK |MODERATE )?VERTICAL WIND SHEAR\s*\((\d{1,3})\s*(?:-|TO)\s*(\d{1,3})\s*(?:KTS?|KNOTS?)\)',0,150),
+        'sst':(r'SEA SURFACE TEMPERATURES?\s*\((\d{1,2}(?:\.\d+)?)\s*(?:-|TO)\s*(\d{1,2}(?:\.\d+)?)\s*°?C\)',0,40)}
+    for key,(pattern,lo,hi) in patterns.items():
+        hits=re.findall(pattern,text)
+        if len(hits)==1:
+            a,b=map(float,hits[0])
+            if lo<=a<=b<=hi:result[key]=[a,b]
+    return result
+
 def fields(text):
     wind = re.search(r'MAXIMUM SUSTAINED (?:SURFACE )?WINDS\s+(?:ARE |WERE )?(?:ESTIMATED (?:AT |TO BE )?)?(\d{1,3})(?:\s*(?:TO|-)\s*(\d{1,3}))?\s*(?:KNOTS?|KTS?\b)',text)
     pressure = re.search(r'MINIMUM (?:SEA LEVEL|CENTRAL) PRESSURE\s+(?:IS |WAS )?(?:ESTIMATED )?(?:TO BE )?(?:NEAR |AT )?(\d{3,4})\s*(?:MB|HPA)\b',text)
@@ -129,6 +142,7 @@ def parse_advisory(raw, code, now):
                 # A named invest number is not mandatory in the outlook.
                 sid=f'UNNAMED-{code}-{y:.1f}-{x:.1f}'
             data=fields(t)
+            if not active:data["environment"]=environment(t)
             if active: data['potential']=None
             # Explicit position analysis timestamp for cyclone summaries.
             analysis=issued

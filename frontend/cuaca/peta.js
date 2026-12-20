@@ -279,14 +279,6 @@ function terrain() {
   c.strokeStyle = '#04284199'
   if(!worldMode()) for (const p of boundaries) c.stroke(p)
   c.restore()
-  if (cycloneView && !worldMode()) {
-    c.save()
-    c.strokeStyle='#dce9f4b0'
-    c.lineWidth=1.5
-    c.setLineDash([6,4])
-    c.strokeRect(xpos(W),ypos(T),k*(E-W),ypos(S)-ypos(T))
-    c.restore()
-  }
   window.bmkgNowcast?.draw(c)
 }
 function mapBaseScale() {

@@ -112,3 +112,11 @@ class Parser(unittest.TestCase):
             if url==SOURCES['indian'][2]: return advisory(invest=INVEST)
             return advisory('ABPW10')
         self.assertEqual(collect(NOW,fetch)['status'],'ok')
+
+class Environment(unittest.TestCase):
+    def test_explicit_ranges(self):
+        from backend.siklon import environment
+        text='HIGH VERTICAL WIND SHEAR (25-30 KTS) AND WARM SEA SURFACE TEMPERATURES (28-29C)'
+        self.assertEqual(environment(text),{'shear':[25,30],'sst':[28,29]})
+        self.assertEqual(environment(text+' '+text),{})
+        self.assertEqual(environment('WINDS 25-30 KT AND SEA SURFACE TEMPERATURES (39-42C)'),{})

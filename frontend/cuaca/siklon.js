@@ -31,9 +31,8 @@ window.cycloneLayer = (() => {
     const status = !usable.length?'unavailable':invalid||basins.some(b=>b.status!=='ok')?'partial':'ok'
     return { status, systems, basins }
   }
-  const title = s => s.kind==='cyclone' ? (s.name===s.id?s.id:s.name+' · '+s.id) : s.name
-  const level = s => s.kind==='cyclone' ? 'active' : ['LOW','MEDIUM','HIGH'].includes(s.potential)?s.potential.toLowerCase():'unknown'
-  const riskLabel = s => ({LOW:'Rendah',MEDIUM:'Sedang',HIGH:'Tinggi'}[s.potential] || 'Tidak tersedia')
+  const title = s => 'Area pantauan · '+basinName(s.basin)
+  const age = s => Math.max(0,Math.floor((now()-s.analysis)/3600))
   const time = n => Number.isFinite(n) ? new Intl.DateTimeFormat('id-ID',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Jakarta'}).format(n*1000)+' WIB' : '–'
   const utc = n => Number.isFinite(n) ? new Date(n*1000).toISOString().slice(0,16).replace('T',' ')+' UTC' : '–'
   const basinName = n => n==='indian'?'Samudra Hindia':'Pasifik barat & selatan'
@@ -46,37 +45,34 @@ window.cycloneLayer = (() => {
     } catch {}
     return ''
   }
-  const symbol = s => s.kind==='cyclone'?'🌀':'•'
-  const label = s => s.kind==='cyclone' ? 'Siklon aktif' : 'Gangguan tropis / invest'
   function summary(st) {
     if (st.status==='loading') return 'Memuat buletin JTWC…'
     if (st.status==='unavailable') return st.stale?'Snapshot terakhir kedaluwarsa atau pembaruan terhenti.':'Buletin aktif belum dapat diperiksa. Bukan berarti tidak ada siklon.'
     return (st.status==='partial'?'Cakupan belum lengkap. ':'')+
-      (st.systems.length?st.systems.length+' sistem terpantau dalam domain regional.':
+      (st.systems.length?st.systems.length+' area dalam buletin JTWC.':
         st.status==='ok'?'Tidak ada sistem yang tercantum dalam domain regional saat buletin berlaku.':'Belum ada sistem yang dapat ditampilkan; kondisi tidak dapat dipastikan.')
   }
   function draw() {
     const st=state(), visible=enabled&&following
     toggle.setAttribute('aria-checked',String(visible))
     toggle.classList.toggle('paused',enabled&&!following)
-    toggle.title=enabled&&!following?'Layer dijeda di luar waktu kini; klik untuk kembali ke kini':'Aktifkan/nonaktifkan posisi terbaru JTWC'
+    toggle.title=enabled&&!following?'Layer dijeda di luar waktu kini; klik untuk kembali ke kini':'Aktifkan/nonaktifkan area pantauan JTWC'
     count.querySelector('b').textContent=st.status==='loading'?'…':st.status==='unavailable'?'?':st.systems.length+(st.status==='partial'?'+?':'')
     count.title=summary(st)
     const status=summary(st)+(enabled&&!following?' Layer dijeda karena timeline bukan Kini.':'')
     if ($('cyclone-status').textContent!==status) $('cyclone-status').textContent=status
-    $('cyclone-domain').hidden=!cycloneView||worldMode()
     const systems=visible?st.systems:[]
-    const next=JSON.stringify(systems)
+    const next=JSON.stringify(systems.map(s=>[s,age(s)]))
     if (next!==key) {
       key=next
       box.replaceChildren()
       buttons=systems.map(s=>{
         const b=document.createElement('button')
-        b.type='button'; b.className='cyclone-marker '+level(s)
-        b.title=title(s)+' · '+label(s)+(s.kind==='invest'?' · '+riskLabel(s):'')
+        b.type='button'; b.className='cyclone-marker unknown'
+        b.title=title(s)+' · acuan JTWC '+time(s.analysis)+' · belum diverifikasi dengan BMKG'
         b.setAttribute('aria-label',b.title)
-        const i=document.createElement('i'); i.textContent=symbol(s); i.setAttribute('aria-hidden','true')
-        const n=document.createElement('span'); n.textContent=s.id.startsWith('UNNAMED')?'Invest':s.id
+        const i=document.createElement('i'); i.textContent='◎'; i.setAttribute('aria-hidden','true')
+        const n=document.createElement('span'); n.textContent='JTWC · '+age(s)+' jam lalu'
         b.append(i,n); b.onclick=()=>openDialog(()=>detail(s.id))
         box.append(b); return [s,b]
       })
@@ -92,19 +88,61 @@ window.cycloneLayer = (() => {
     $('modal').close()
     enabled=true
     if (!following) go(nearest(Date.now()),true)
-    if(worldMode()){z=s?5:1;lat=s?s.lat:0;lon=s?s.lon:0}else{cycloneView=true; z=s?3:1; lat=s?s.lat:0; lon=s?s.lon:115}
+    // Use the selected model's world data even when the reference falls outside Indonesia.
+    if(!worldMode())changeModel('world')
+    regionalZoomRequested=false
+    z=s?6:clamp(Math.min(w/104,h/64)/mapBaseScale(),1,45)
+    lat=s?s.lat:0;lon=s?s.lon:115
     window.bmkgNowcast?.clearFocus()
     paint()
   }
-  const legend='<div class="cyclone-legend"><span class="low">• Rendah</span><span class="medium">• Sedang</span><span class="high">• Tinggi</span><span class="unknown">• Tidak dinilai</span><span class="active">🌀 Siklon</span></div>'
-  const note='<p class="cyclone-note">Potensi JTWC menunjukkan peluang kualitatif perkembangan sistem dalam 24 jam, bukan tingkat bahaya bagi Indonesia. Invest JTWC tidak otomatis sama dengan bibit siklon yang ditetapkan BMKG. Angin maksimum JTWC menggunakan rerata 1 menit. Posisi pusat bukan wilayah dampak. Untuk peringatan resmi Indonesia, rujuk BMKG/TCWC Jakarta.</p>'
-  const official='<p class="cyclone-note"><a href="https://www.metoc.navy.mil/jtwc/jtwc.html" target="_blank" rel="noopener noreferrer">JTWC ↗</a> · <a href="https://www.bmkg.go.id/" target="_blank" rel="noopener noreferrer">BMKG ↗</a></p>'
+  const note='<p class="cyclone-note">Acuan JTWC dapat bergeser seiring waktu. Situs ini belum memverifikasi identitas atau status dengan BMKG. Simbol hanya menandai lokasi laporan, tanpa menunjukkan luas dampak.</p>'
+  const official='<p class="cyclone-note"><a href="https://www.bmkg.go.id/cuaca/siklon-tropis" target="_blank" rel="noopener noreferrer">Informasi resmi BMKG ↗</a> · <a href="https://tropicalcyclone.bmkg.go.id/content/tropical-cyclone-outlook" target="_blank" rel="noopener noreferrer">Outlook TCWC Jakarta ↗</a></p>'
+  function atmosphere(s){
+    const env=s.environment||{}
+    const range=(v,max)=>Array.isArray(v)&&v.length===2&&v.every(Number.isFinite)&&v[0]>=0&&v[1]>=v[0]&&v[1]<=max?v.join('–'):null
+    const shear=range(env.shear,150),sst=range(env.sst,40)
+    let text=''
+    if(sst)text+='Suhu permukaan laut '+sst+' °C. '
+    if(shear)text+='Geser angin vertikal '+shear+' kt. '
+    if(sst&&env.sst[0]>=27)text+='Laut hangat dapat memasok energi untuk konveksi. '
+    if(shear&&env.shear[0]>=25)text+='Geser angin yang kuat dapat menghambat pembentukan sirkulasi yang terorganisasi. '
+    return text||'Kisaran suhu laut dan geser angin belum terbaca dari buletin. Data permukaan saja tidak cukup untuk menilai peluang pembentukan siklon.'
+  }
+  async function compare(s,el){
+    // Compare identical location, valid time, and global grid. Never move a marker to a model minimum.
+    const t=s.analysis*1000
+    if(!multi||t%(6*H)!==0){
+      el.textContent='Perbandingan memerlukan jam acuan yang tersedia pada ketiga model.'
+      return
+    }
+    const {x,y}=tileCoords(s)
+    const results=await Promise.all(REGIONAL_MODELS.map(async m=>{
+      try{
+        const base='global-data/'+m+'/',meta=await getJSON(base+'index.json')
+        if(!checkMulti(m,meta,meta.built,true))throw Error('Katalog')
+        const i=dayIndex({meta},t),day=meta.days[i],hash=day.hashes[y*24+x]
+        const url=base+'tiles/'+i+'/'+String(y).padStart(2,'0')+'-'+String(x).padStart(2,'0')+'-'+hash.slice(0,16)+'.bin'
+        const d=await fetchWeatherTile({url,meta,hash,x,y,first:day.first,day:i},new AbortController())
+        const row=fromGrid(s,t,d)
+        if(!row)throw Error('Frame')
+        const fmt=(i,u)=>Number.isFinite(row[i])?row[i].toFixed(1).replace('.',',')+' '+u:'—'
+        return {built:meta.built,html:'<div><dt>'+MODELS[m]+'</dt><dd>'+fmt(7,'hPa')+' · '+fmt(3,'km/jam')+'<br>RH '+fmt(2,'%')+' · Awan '+fmt(6,'%')+'</dd></div>'}
+      }catch{return {html:'<div><dt>'+MODELS[m]+'</dt><dd>Data tidak tersedia</dd></div>'}}
+    }))
+    if(!el.isConnected)return
+    if(new Set(results.map(r=>r.built).filter(Boolean)).size>1){
+      el.textContent='Pembaruan model sedang berlangsung. Buka kembali sebentar lagi.'
+      return
+    }
+    el.innerHTML='<dl class="cyclone-detail">'+results.map(r=>r.html).join('')+'</dl>'
+  }
   function panel() {
     const st=state()
-    $('dialog-body').innerHTML='<section id="cyclone-panel"><h2>Siklon & gangguan tropis</h2><p class="cyclone-sub">Advisory JTWC · NOAA sebagai jalur cadangan</p>'+
+    $('dialog-body').innerHTML='<section id="cyclone-panel"><h2>Pantauan tropis</h2><p class="cyclone-sub">Posisi dari buletin JTWC · Berlaku untuk semua pilihan model</p>'+
       '<div class="cyclone-state '+st.status+'"><strong>'+esc(summary(st))+'</strong><small>Pengambilan data: '+time(data?.checked)+'</small></div>'+
-      legend+'<button class="cyclone-region" type="button">Lihat peta regional (65–165° BT, 30° LS–30° LU)</button>'+
-      '<div class="cyclone-list">'+st.systems.map((s,i)=>'<button class="cyclone-row" data-i="'+i+'"><i class="'+level(s)+'">'+symbol(s)+'</i><span><strong>'+esc(title(s))+'</strong><small>'+esc(label(s))+' · '+location(s)+'</small></span><b>'+esc(s.kind==='invest'?riskLabel(s):'Aktif')+' ›</b></button>').join('')+'</div>'+
+      '<button class="cyclone-region" type="button">Lihat peta regional (65–165° BT, 30° LS–30° LU)</button>'+
+      '<div class="cyclone-list">'+st.systems.map((s,i)=>'<button class="cyclone-row" data-i="'+i+'"><i class="unknown">◎</i><span><strong>'+esc(title(s))+'</strong><small>'+location(s)+' · '+time(s.analysis)+'</small></span><b>Detail ›</b></button>').join('')+'</div>'+
       '<div class="cyclone-sources">'+['indian','pacific'].map(n=>{
         const b=st.basins.find(b=>b.basin===n)
         return '<div><strong>'+basinName(n)+'</strong><small>'+ (b&&b.status!=='unavailable'?source(b)+' · berlaku hingga '+time(b.expires)+(b.status==='partial'?' · tidak lengkap':''):'Tidak tersedia')+'</small>'+link(b)+'</div>'
@@ -119,15 +157,15 @@ window.cycloneLayer = (() => {
     const ws=Number.isFinite(s.wind_min)&&Number.isFinite(s.wind_max)&&s.wind_min>=0&&s.wind_max>=s.wind_min&&s.wind_max<=250
     const range=(a,b)=>a===b?num(a):num(a)+'–'+num(b)
     const wind=ws?range(s.wind_min,s.wind_max)+' kt ('+range(Math.round(s.wind_min*1.852),Math.round(s.wind_max*1.852))+' km/jam)':'Tidak tersedia'
-    const rows=[['Posisi pusat',location(s)],['Kategori JTWC',s.category || 'Gangguan tropis'],
-      ['Angin maksimum',wind],['Tekanan minimum',Number.isFinite(s.pressure)&&s.pressure>=800&&s.pressure<=1100?s.pressure+' hPa':'Tidak tersedia'],
-      ['Potensi 24 jam',s.kind==='invest'?riskLabel(s):'Tidak berlaku untuk siklon aktif'],
-      ['Pergerakan',typeof s.motion==='string'&&Number.isFinite(s.motion_kt)?s.motion+' · '+s.motion_kt+' kt':'Tidak tersedia'],
-      [s.kind==='cyclone'?'Waktu analisis posisi':'Waktu advisory',time(s.analysis)+' / '+utc(s.analysis)],
-      ['Berlaku hingga',time(s.expires)],['Sumber',source(s)]]
-    $('dialog-body').innerHTML='<section id="cyclone-panel" data-detail="'+esc(id)+'"><button class="cyclone-back">‹ Daftar sistem</button><h2>'+esc(title(s))+'</h2><p class="cyclone-sub">'+label(s)+'</p>'+
+    const rows=[['Acuan JTWC',location(s)],['Waktu acuan',time(s.analysis)+' / '+utc(s.analysis)],
+      ['Angin maksimum JTWC',wind],['Tekanan minimum JTWC',Number.isFinite(s.pressure)&&s.pressure>=800&&s.pressure<=1100?s.pressure+' hPa':'Tidak tersedia'],
+      ['Buletin berlaku hingga',time(s.expires)],['Sumber',source(s)]]
+    $('dialog-body').innerHTML='<section id="cyclone-panel" data-detail="'+esc(id)+'"><button class="cyclone-back">‹ Daftar sistem</button><h2>'+esc(title(s))+'</h2><p class="cyclone-sub">Identitas dan status belum diverifikasi dengan BMKG.</p>'+
       '<dl class="cyclone-detail">'+rows.map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
-      '<button class="cyclone-region">Lihat posisi di peta</button> <p>'+link(s)+'</p>'+note+official+'</section>'
+      '<h3>Lingkungan atmosfer dan laut</h3><p class="cyclone-note">'+esc(atmosphere(s))+'</p>'+
+      '<h3>Model pada waktu acuan JTWC</h3><p class="cyclone-note">'+utc(s.analysis)+' · Grid global 0,25° pada koordinat laporan. Tekanan muka laut, angin 10 m, kelembapan 2 m dan tutupan awan. Nilai titik dapat berbeda dari ekstrem wilayah.</p><div id="tc-models">Memuat data model…</div>'+
+      '<button class="cyclone-region">Lihat area di peta</button> <p>'+link(s)+'</p>'+note+official+'</section>'
+    compare(s,$('tc-models'))
     $('dialog-body').querySelector('.cyclone-back').onclick=panel
     $('dialog-body').querySelector('.cyclone-region').onclick=()=>regional(s)
   }
@@ -167,7 +205,7 @@ window.cycloneLayer = (() => {
     if(enabled&&!following){ go(nearest(Date.now()),true) }
     else { enabled=!enabled; if(enabled&&!following) go(nearest(Date.now()),true) }
     if(enabled && !worldMode() && state().systems.some(s=>s.lon<W||s.lon>E||s.lat<S||s.lat>T) && !cycloneView) {
-      cycloneView=true; z=1; lon=115; lat=0
+      regional(); return
     }
     draw(); paint()
   }

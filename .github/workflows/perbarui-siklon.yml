@@ -1,7 +1,7 @@
 name: Perbarui siklon JTWC
 on:
   push:
-    branches: [main, 'perbaikan/tahap-1']
+    branches: [main, 'perbaikan/pantauan-tropis', 'perbaikan/tahap-1']
     paths:
       - 'backend/siklon.py'
       - 'backend/publish_siklon.sh'
