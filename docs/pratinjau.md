@@ -28,6 +28,7 @@ node tests/hujan.cjs
 node tests/itera_browser.cjs
 node tests/panel.cjs
 node tests/eksplorasi.cjs
+node tests/gerak.cjs
 node tests/responsif.cjs
 python -m unittest backend.test_rolling -v
 python -m unittest discover -s tests -p "test_*.py" -v

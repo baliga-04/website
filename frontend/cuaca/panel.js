@@ -160,9 +160,19 @@ function setForecastSpeed(value) {
   if (playing) play(true)
   $('dock').dispatchEvent(new Event('forecastchange'))
 }
-function setForecastMode(value) {
+let dockMotion
+function endDockMotion() {
+  if (!dockMotion) return
+  dockMotion.cancel()
+  dockMotion = null
+  $('dock').classList.toggle('mini', $('dock').dataset.mode === 'mini')
+  $('dock').classList.remove('resizing')
+  $('detail').inert = false
+}
+function setForecastMode(value, previousHeight) {
   const mode = ['mini','compact','full'].includes(value) ? value : 'compact'
   const dock = $('dock'), closed = mode === 'mini', full = mode === 'full'
+  endDockMotion()
   dock.dataset.mode = mode
   dock.classList.toggle('mini', closed)
   $('collapse').setAttribute('aria-expanded', !closed)
@@ -173,6 +183,20 @@ function setForecastMode(value) {
   for (const id of ['collapse','forecast-size','forecast-grip']) {
     $(id).setAttribute('aria-label', $(id).title)
     $(id).setAttribute('aria-controls','detail')
+  }
+  if (previousHeight != null && !lessMotion.matches && !document.hidden && dock.animate) {
+    const height = dock.getBoundingClientRect().height
+    if (Math.abs(previousHeight - height) > 1) {
+      // Isi panel lama tetap terlihat di balik tepi yang bergerak saat ditutup.
+      if (closed) {
+        dock.classList.remove('mini')
+        $('detail').inert = true
+      }
+      dock.classList.add('resizing')
+      dockMotion = dock.animate([{height:previousHeight+'px'}, {height:height+'px'}],
+        {duration:230,easing:'cubic-bezier(.22,.75,.25,1)'})
+      dockMotion.onfinish = endDockMotion
+    }
   }
   if (!closed) requestAnimationFrame(reveal)
   dock.dispatchEvent(new Event('forecastchange'))
@@ -187,8 +211,11 @@ function setupForecast() {
   setForecastSpeed(1)
   setForecastMode('compact')
   $('play-speed').onclick = () => setForecastSpeed(({1:2,2:0.5,0.5:1})[dock.dataset.speed])
-  $('forecast-size').onclick = () => setForecastMode(dock.dataset.mode === 'full' ? 'compact' : 'full')
-  $('collapse').onclick = () => setForecastMode(dock.dataset.mode === 'mini' ? 'compact' : 'mini')
+  $('forecast-size').onclick = () => setForecastMode(dock.dataset.mode === 'full' ? 'compact' : 'full',dock.getBoundingClientRect().height)
+  $('collapse').onclick = () => setForecastMode(dock.dataset.mode === 'mini' ? 'compact' : 'mini',dock.getBoundingClientRect().height)
+  lessMotion.addEventListener('change', endDockMotion)
+  document.addEventListener('visibilitychange', endDockMotion)
+  window.addEventListener('resize', endDockMotion)
   slider.onpointerdown = () => { $('time-tip').hidden = false }
   slider.onpointerup = slider.onpointercancel = slider.onblur = () => { $('time-tip').hidden = true }
   // Selama drag hanya panel yang mengikuti jari. Peta menyesuaikan sekali saat dilepas.
@@ -196,6 +223,7 @@ function setupForecast() {
   let start, moved = false
   grip.onpointerdown = e => {
     if (!e.isPrimary || e.button !== 0) return
+    endDockMotion()
     start = {y:e.clientY, height:$('detail').offsetHeight, total:dock.offsetHeight}
     moved = false
     grip.setPointerCapture(e.pointerId)
@@ -212,6 +240,7 @@ function setupForecast() {
   grip.onlostpointercapture = grip.onpointercancel = grip.onpointerup = e => {
     if (!start) return
     const dy = start.y - e.clientY
+    const draggedHeight = dock.getBoundingClientRect().bottom - grip.getBoundingClientRect().top
     start = null
     dock.classList.remove('dragging')
     dock.style.removeProperty('--drag-height')
@@ -219,7 +248,7 @@ function setupForecast() {
     if (!moved || e.type !== 'pointerup' || Math.abs(dy) < 22) return
     const modes = selected.empty ? ['mini','compact'] : ['mini','compact','full']
     const next = modes.indexOf(dock.dataset.mode) + Math.sign(dy) * (Math.abs(dy) > 175 ? 2 : 1)
-    setForecastMode(modes[clamp(next, 0, modes.length - 1)])
+    setForecastMode(modes[clamp(next, 0, modes.length - 1)],draggedHeight)
   }
   grip.onclick = e => {
     if (e.detail && moved) return
@@ -274,6 +303,7 @@ function show(s) {
   $('time-tip').textContent = stamp(t)
   $('time-tip').style.setProperty('--pos', pc + '%')
   $('time').style.setProperty('--pos', pc + '%')
+  $('time').nextElementSibling.style.setProperty('--step-at',pc+'%')
   const previous = $('table').querySelector('.slot[aria-pressed=true]')
   const current = $('table').querySelector('[data-t="' + step + '"]')
   if (previous && current !== previous) {
@@ -623,6 +653,7 @@ function update() {
 let regionalSelection=null, regionalPrefer=false, regionalPinned=false
 function changeModel(next,transition=null) {
   if(!MODELS[next]||next===model)return
+  stopCamera()
   const at=following?Date.now():times[step], wasWorld=worldMode()
   play(false); finishLocation(); detailRev++
   regionalZoomRequested=false

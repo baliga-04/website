@@ -9,6 +9,7 @@ probe.id = 'probe'
 probe.hidden = true
 map.appendChild(probe)
 const MERC_LIMIT=85.05112878
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const regionalMerc = (y) => Math.asinh(Math.tan(clamp(y,-MERC_LIMIT,MERC_LIMIT) * rad)) / rad
 // Global equirectangular, termasuk kutub; Indonesia tetap Mercator.
 const merc = (y) => worldMode()?y:regionalMerc(y),
@@ -21,7 +22,7 @@ let lon = 118,
   k,
   wind = null,
   cycloneView = false,
-  anim = !matchMedia('(prefers-reduced-motion: reduce)').matches
+  anim = !lessMotion.matches
 const mapBounds = () => worldMode()?[-180,-90,180,90]:cycloneView ? [65, -30, 165, 30] : [W,S,E,T]
 const xpos = (x) => (x - lon) * k + w / 2,
   ypos = (y) => (merc(lat) - merc(y)) * k + h / 2
@@ -203,6 +204,7 @@ let tileTimer
 function reliefTile(l, x, y) {
   const id = [l, x, y].join('/')
   if (tiles.has(id)) return tiles.get(id)
+  if (cameraMove) return null
   tiles.set(id, null)
   const img = new Image()
   img.crossOrigin = 'anonymous'
@@ -226,7 +228,7 @@ function reliefTile(l, x, y) {
       ctx.putImageData(out, 0, 0)
       tiles.set(id, c)
       clearTimeout(tileTimer)
-      tileTimer = setTimeout(terrain, 80)
+      tileTimer = setTimeout(() => { if (!cameraMove) terrain() }, 80)
     } catch {
       /* Jika CORS ditolak, gunakan batas lokal. */
     }
@@ -452,9 +454,16 @@ function paint(protectPin = false) {
       }
     }
   }
-  terrain()
   air.clearRect(0, 0, w, h)
+  if (!cameraMove) drawMap()
   scheduleFlow()
+  $('plus').disabled = z >= 45
+  $('minus').disabled = (multi?worldMode():model!=='gfs') && z <= 1
+  scheduleWeatherTiles()
+  window.mapPrefs?.schedule()
+}
+function drawMap() {
+  terrain()
   const sx = xpos(selected.lon),
     sy = ypos(selected.lat)
   const avoid = [...mapControls]
@@ -505,12 +514,71 @@ function paint(protectPin = false) {
     lastLabels = html
   }
   window.cycloneLayer?.draw()
-  $('plus').disabled = z >= 45
-  $('minus').disabled = (multi?worldMode():model!=='gfs') && z <= 1
-  scheduleWeatherTiles()
-  window.mapPrefs?.schedule()
 }
 let lastLabels = ''
+let cameraMove = null
+function stopCamera(keepPosition = false) {
+  if (!cameraMove) return
+  cancelAnimationFrame(cameraMove.frame)
+  const position = cameraMove.position
+  cameraMove = null
+  if (keepPosition) {
+    lon = position.lon
+    lat = position.lat
+    z = position.z
+  }
+  paint(true)
+}
+function moveCamera(change, duration) {
+  const start = cameraMove?.position ?? {lon, lat, z}
+  const wasRegional = !worldMode() && !cycloneView
+  stopCamera()
+  change()
+  if (lessMotion.matches || document.hidden || !wasRegional || worldMode() || cycloneView || !lastMap) return
+  const dx = lon - start.lon, dy = merc(lat) - merc(start.lat)
+  const distance = Math.hypot(dx,dy) * k / z * Math.min(start.z, z)
+  if (distance < 1 && Math.abs(start.z - z) < .001) return
+  // Perlebar cakupan di tengah perjalanan antarkota yang berjauhan.
+  const span = Math.max(1, distance / Math.max(w,h))
+  if (span > 1) duration += Math.min(230, Math.log2(span) * 110)
+  let lastFrame, elapsed = 0
+  cameraMove = {position:start}
+  probe.hidden = true
+  window.explore?.highlight(null)
+  scheduleFlow()
+  function tick(now) {
+    // Muat tabel atau ubin yang lama tidak boleh menghabiskan seluruh transisi.
+    if (lastFrame != null) elapsed += Math.min(42, now - lastFrame)
+    lastFrame = now
+    const t = Math.min(elapsed / duration, 1)
+    if (t === 1) return stopCamera()
+    const progress = t*t*(3-2*t)
+    // Interpolasi skala logaritmik dengan pusat tertimbang agar titik tujuan
+    // tetap terlihat. Hanya bingkai gambar yang memakai posisi perantara.
+    const target = {lon, lat, z, k}
+    const q = start.z * (1-progress) / (start.z * (1-progress) + z * progress)
+    const sweep = 1 + (span - 1) * 4 * progress * (1 - progress)
+    const zoomNow = Math.max(1, start.z * (z / start.z)**progress / sweep)
+    try {
+      lon += (start.lon - lon) * q
+      lat = inv(merc(lat) + (merc(start.lat) - merc(lat)) * q)
+      k *= zoomNow / z
+      z = zoomNow
+      cameraMove.position = {lon,lat,z}
+      drawMap()
+    } finally {
+      lon = target.lon
+      lat = target.lat
+      z = target.z
+      k = target.k
+    }
+    cameraMove.frame = requestAnimationFrame(tick)
+  }
+  tick()
+}
+function zoomButton(factor) {
+  moveCamera(() => zoom(factor), 210)
+}
 function zoom(f, x = w / 2, y = h / 2) {
   if(f<1&&z<=1&&!worldMode()){
     // IFS/AIFS hanya regional. Jangan ganti model diam-diam saat zoom.
@@ -527,6 +595,9 @@ function zoom(f, x = w / 2, y = h / 2) {
   paint()
 }
 function focusMap(all = false) {
+  moveCamera(() => centerMap(all), 420)
+}
+function centerMap(all) {
   if(worldMode()){
     regionalZoomRequested=!all
     lat=all?0:selected.lat;lon=all?0:selected.lon
@@ -565,7 +636,7 @@ function resize() {
 }
 let flowFrame = 0
 function scheduleFlow() {
-  if (anim && wind && w && h && !document.hidden) {
+  if (anim && wind && w && h && !document.hidden && !cameraMove) {
     if (!flowFrame) flowFrame = requestAnimationFrame(flow)
   } else if (flowFrame) {
     cancelAnimationFrame(flowFrame)
@@ -723,8 +794,8 @@ function mapEvents() {
       paint()
     }
   }
-  $('plus').onclick = () => zoom(1.4)
-  $('minus').onclick = () => zoom(1 / 1.4)
+  $('plus').onclick = () => zoomButton(1.4)
+  $('minus').onclick = () => zoomButton(1 / 1.4)
   $('center').onclick = locateDevice
   $('center').insertAdjacentHTML(
     'afterend',
@@ -746,6 +817,7 @@ function mapEvents() {
   }
   map.onwheel = (e) => {
     e.preventDefault()
+    stopCamera(true)
     zoom(
       Math.exp(-clamp(e.deltaY, -150, 150) * 0.0018),
       e.clientX - map.getBoundingClientRect().left,
@@ -754,9 +826,10 @@ function mapEvents() {
   }
   map.onkeydown = (e) => {
     if (e.target.closest('button')) return
-    if (e.key === '+' || e.key === '=') zoom(1.25)
-    if (e.key === '-') zoom(0.8)
+    if (e.key === '+' || e.key === '=') zoomButton(1.25)
+    if (e.key === '-') zoomButton(0.8)
     if (e.key.startsWith('Arrow')) {
+      stopCamera(true)
       e.preventDefault()
       lon += (((e.key === 'ArrowRight') - (e.key === 'ArrowLeft')) * 85) / k
       lat += (((e.key === 'ArrowUp') - (e.key === 'ArrowDown')) * 85) / k
@@ -770,6 +843,7 @@ function mapEvents() {
   }
   map.onpointerdown = (e) => {
     if (e.target.closest('button')) return
+    stopCamera(true)
     probe.hidden = true
     map.setPointerCapture(e.pointerId)
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false })
@@ -778,7 +852,7 @@ function mapEvents() {
   map.onpointermove = (e) => {
     const p = pointers.get(e.pointerId)
     if (!p) {
-      if (pointers.size === 0 && e.pointerType === 'mouse' && !e.target.closest('button')) {
+      if (!cameraMove && pointers.size === 0 && e.pointerType === 'mouse' && !e.target.closest('button')) {
         const box = map.getBoundingClientRect()
         showProbe(e.clientX - box.left, e.clientY - box.top)
       } else {
@@ -824,4 +898,6 @@ function mapEvents() {
     }
   }
   document.addEventListener('visibilitychange',scheduleFlow)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera() })
+  lessMotion.addEventListener('change', () => { if (lessMotion.matches) stopCamera() })
 }

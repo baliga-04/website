@@ -1,0 +1,68 @@
+#dock.resizing {overflow:clip}
+@media (prefers-reduced-motion:no-preference) {
+  :root {--settle:cubic-bezier(.22,.75,.25,1)}
+  #hits:not(:empty), #message:not([hidden]), #modal[open] {
+    animation:appear 165ms var(--settle);
+  }
+  #modal[open]::backdrop {animation:shade-in 160ms ease-out}
+  #dock #collapse svg {transition:transform .19s var(--settle)}
+  .timeline button, #quick-cities button, #tools button, .identcloud, #layer-menu {
+    transition:scale .14s var(--settle), background-color .15s ease, color .15s ease;
+  }
+  :is(.timeline, #quick-cities, #tools) button:enabled:active,
+  .identcloud:active, #layer-menu:active {scale:.955}
+  #layers button svg {transition:scale .16s var(--settle)}
+  #layers button:enabled:active svg {scale:.86}
+  #layers button[aria-pressed=true] svg {scale:1.075}
+  #scale .strip, .trend-values {animation:appear 185ms var(--settle)}
+  #dock.chart #trend:not([hidden]), #dock:not(.chart) #table:not([hidden]) {
+    animation:reveal-rows 180ms var(--settle);
+  }
+  .trend-values button, .trend-values i, #table .slot, #table .slot .clock {
+    transition:background-color .15s ease, color .15s ease;
+  }
+  .identcloud svg:last-child {transition:translate .19s var(--settle)}
+  @media (hover:hover) {
+    .identcloud:hover svg:last-child {translate:2px -2px}
+  }
+}
+@keyframes appear {
+  from {opacity:.25;translate:0 -5px}
+  to {opacity:1;translate:0 0}
+}
+@keyframes shade-in {from {opacity:0} to {opacity:1}}
+@keyframes reveal-rows {from {opacity:.5;translate:0 5px} to {opacity:1;translate:0 0}}
+
+/* Biarkan input asli mengelola fokus, sentuhan dan keyboard. */
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  #dock #time::-webkit-slider-runnable-track {background:#698090}
+  #dock #time::-moz-range-track {background:#698090}
+  #dock #time::-webkit-slider-thumb {border:0;background:transparent}
+  #dock #time::-moz-range-thumb {border:0;background:transparent;width:17px;height:17px}
+  .time-rail {--axis:15px}
+  .time-rail::before,.time-rail::after {
+    content:"";
+    position:absolute;
+    top:var(--axis);
+    background:var(--accent);
+    pointer-events:none;
+  }
+  .time-rail::before {
+    left:-8.5px;
+    width:calc(8.5px + var(--step-at));
+    height:4px;
+    border-radius:2px;
+    translate:0 -50%;
+    transition:width .18s var(--settle);
+  }
+  .time-rail::after {
+    width:17px;
+    height:17px;
+    left:var(--step-at);
+    border-radius:50%;
+    translate:-50% -50%;
+    transition:left .18s var(--settle);
+  }
+  #time:active + .time-rail::before,#time:active + .time-rail::after {transition:none}
+  @media (max-width:650px) {.time-rail {--axis:12px}}
+}

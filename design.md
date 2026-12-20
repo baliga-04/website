@@ -2,7 +2,13 @@
 
 Pembaca peta Indonesia memerlukan tiga jawaban dalam satu pandangan. Di mana titiknya, kapan prakiraan berlaku, dan berapa nilainya. Peta menempati bidang utama. Pengguna dapat berpindah antara pembacaan angka dan pola sehari pada bidang prakiraan yang sama.
 
-**Arah desain** · ENERGY 1 / RHYTHM 2 / MOTION 2. Penanda pilihan selalu menggunakan pembalikan warna. Nama lokasi dan jam diberi bobot lebih besar dari keterangan sumber. Animasi menandai arah angin atau perpindahan waktu, dengan kontrol untuk menjeda.
+**Arah desain** · ENERGY 1 / RHYTHM 2 / MOTION 2. Penanda pilihan selalu menggunakan pembalikan warna. Nama lokasi dan jam diberi bobot lebih besar dari keterangan sumber.
+
+## Gerak saat berinteraksi
+
+Peta regional mengantar mata dari posisi awal ke lokasi terpilih selama 420–650 ms dan memperlebar cakupan saat menyeberang pulau. Tombol zoom memakai 210 ms. Pengguna dapat mengambil alih dengan geser atau roda tetikus. Hanya posisi kamera yang berubah di antara bingkai. Nilai cuaca tetap berasal dari langkah waktu model.
+
+Panel menyelesaikan perpindahan ukuran dalam 230 ms. Hasil pencarian dan dialog masuk dalam 165 ms. Penunjuk waktu berpindah dalam 180 ms untuk pilihan jam dan mengikuti jari secara langsung saat ditarik. Durasi ini adalah sasaran pada layar aktif. Bila perangkat sibuk, kamera dapat memerlukan waktu lebih lama. Mode kurangi gerakan pada perangkat mematikan semua transisi tambahan. Partikel angin dan pemutaran prakiraan memiliki kontrol tersendiri.
 
 ## Acuan terukur
 
