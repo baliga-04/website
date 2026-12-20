@@ -39,7 +39,7 @@ const layers = [
   ],
   [
     'Hujan',
-    'mm / 1 jam',
+    'mm',
     1,
     'rain',
     [0, 0.2, 0.5, 1, 2, 5, 10],
@@ -128,7 +128,7 @@ const weather = (c) =>
             : c < 60
               ? 'Gerimis'
               : c >= 95
-                ? 'Hujan petir'
+                ? 'Badai petir'
                 : c === 82 || c === 65
                   ? 'Hujan lebat'
                   : c >= 80
@@ -188,7 +188,7 @@ const NATIONAL = {west:W,south:S,east:E,north:T,nx,ny,res:.25}
 const REGIONAL_FINE={west:90,south:-16,east:146.03,north:12.08,nx:432,ny:217,res:.13}
 const shapeOf=(key,meta)=>key==='world'?WORLD:key==='ifs'&&meta?.resolution===.1?{...NATIONAL,nx:561,ny:281,res:.1}:key==='gfs'&&meta?.resolution===.13?REGIONAL_FINE:NATIONAL
 const dataShape=d=>d?.shape||shapeOf(d?.key,d?.meta)
-const resolutionText=res=>res===.1?'0,10°':res===.13?'0,13°':res===.25?'0,25°':'1°'
+const resolutionText=res=>res===.1?'0,10°':res===.13?'0,13°':res===.25?'0,25°':res===1?'1°':'–'
 const sameDomains=m=>m&&WORLD_FIELDS.every(f=>m[f]===GFS_DOMAINS[f])&&Object.keys(m).length===WORLD_FIELDS.length
 const plannedCycle=(t,run)=>Math.min(run,Math.floor((t-1)/21600)*21600)
 const fineMeta=c=>c?.width===432&&c.height===217&&c.resolution===.13&&String(c.bounds)==='90,-16,146.03,12.08'&&c.source==='Open-Meteo GFS'&&c.method===GFS_METHOD&&sameDomains(c.domains)&&Array.isArray(c.cycles)&&c.cycles.length===c.count&&c.cycles.every((v,i)=>v===plannedCycle(c.first+i*10800,c.run))
@@ -245,12 +245,21 @@ function toast(text) {
   $('message').hidden = false
   msgTimer = setTimeout(() => ($('message').hidden = true), 6500)
 }
-async function getJSON(url, ms = 20000) {
-  const r = await fetch(url, { signal: AbortSignal.timeout(ms), cache: 'no-store' })
+function requestSignal(ms, signal) {
+  const timeout = AbortSignal.timeout(ms)
+  return signal && AbortSignal.any ? AbortSignal.any([timeout, signal]) : timeout
+}
+async function getJSON(url, ms = 20000, signal) {
+  // Hanya geometri dan indeks statis yang mengikuti cache HTTP peramban.
+  const r = await fetch(url, { signal: requestSignal(ms, signal), cache: url.startsWith('data/') ? 'default' : 'no-store' })
   if (!r.ok) throw Error('HTTP ' + r.status)
   return r.json()
 }
-async function catalog() {
+let catalogPending
+function catalog() {
+  return catalogPending ??= readCatalog().finally(() => { catalogPending = null })
+}
+async function readCatalog() {
   for (const base of local ? ['rolling-data/', remote] : ['rolling-data/']) {
     try {
       const info = await getJSON(base + 'index.json', 15000)
@@ -306,7 +315,16 @@ async function worldCatalog() {
   } catch(e){console.warn('Katalog global',base,e.message)}
   throw Error('Belum ada paket GFS global')
 }
-async function fetchGrid(m, meta, base) {
+const pendingGrids = new Map()
+function fetchGrid(m, meta, base) {
+  const key = [base, m, meta.sha256, meta.built].join('|')
+  if (!pendingGrids.has(key)) {
+    const job = readGrid(m, meta, base).finally(() => pendingGrids.delete(key))
+    pendingGrids.set(key, job)
+  }
+  return pendingGrids.get(key)
+}
+async function readGrid(m, meta, base) {
   if (grid?.meta.file === meta.file && (m!=='world' || grid.meta.built===meta.built)) return grid
   const r = await fetch(base + meta.file, { signal: AbortSignal.timeout(90000), ...(m==='world'?{cache:'no-store'}:{}) })
   if (!r.ok) throw Error('Grid belum tersedia')
@@ -351,7 +369,9 @@ function fromGrid(p, t, data = grid) {
   let gx = (p.lon - west) / res, gy = (p.lat - south) / res
   if (!Number.isFinite(gx) || !Number.isFinite(gy) ||
       gx < -1e-8 || gy < -1e-8 || gx > nx - 1+1e-8 || gy > ny - 1+1e-8) return null
-  gx=clamp(gx,0,nx-1);gy=clamp(gy,0,ny-1)
+  // Pada simpul tepat, galat desimal 0,13° tak boleh menyeret tetangga kosong.
+  const align = (v, max) => Math.abs(v - Math.round(v)) < 1e-10 ? Math.round(v) : clamp(v, 0, max)
+  gx=align(gx,nx-1);gy=align(gy,ny-1)
   const x = Math.min(nx - 2, Math.floor(gx)), y = Math.min(ny - 2, Math.floor(gy))
   const fx = gx - x, fy = gy - y
   const mix = (a, b, f) => f === 0 ? a : f === 1 ? b : a * (1 - f) + b * f
@@ -405,7 +425,7 @@ function apiCoords(p) {
   return p.device ? {latitude: +p.lat.toFixed(2), longitude: +p.lon.toFixed(2)}
     : {latitude: p.lat, longitude: p.lon}
 }
-async function atPoint(p) {
+async function atPoint(p,signal) {
   const coords = apiCoords(p)
   const key = coords.latitude + ',' + coords.longitude
   const hit = samples.get(key)
@@ -418,37 +438,46 @@ async function atPoint(p) {
     models: Object.values(SOURCE).join(','),
     hourly: pointFields.join(','),
   })
-  const response = await getJSON('https://api.open-meteo.com/v1/forecast?' + q)
+  const response = await getJSON('https://api.open-meteo.com/v1/forecast?' + q,20000,signal)
   const data = checkedHourly(response, Object.values(SOURCE).map(id => '_' + id))
   if (samples.size >= 10) samples.delete(samples.keys().next().value)
   samples.set(key, data)
   return data
 }
 function sample(m, t, span = interval(m)) {
-  if (!point || !Number.isInteger(span) || span < 1 || span > 6) return null
+  if (!point || !SOURCE[m] || !Number.isInteger(span) || span < 1 || span > 6) return null
   const i = point.idx.get(t)
   if (i === undefined) return null
   const fields = pointFields.map((k) => point.h[k + '_' + SOURCE[m]])
   const result = fields.map((a, j) => checked(pointFields[j], a?.[i]))
-  const rain = fields[1]?.slice(Math.max(0, i - span + 1), i + 1) || []
-  const complete = rain.length === span && rain.every((v, j) =>
-    checked('precipitation', v) != null && point.idx.get(t - (span - 1 - j) * H) === i - span + 1 + j
-  )
-  result[1] = complete ? rain.reduce((a, b) => a + b, 0) : null
+  // Tiap sampel berakhir di timestamp API. Periksa tiap indeks, termasuk lubang dalam array.
+  let total = 0
+  for (let hour = 0; hour < span; hour++) {
+    const index = point.idx.get(t - hour * H)
+    const mm = index === undefined ? null : checked('precipitation', fields[1]?.[index])
+    if (mm == null) total = null
+    else if (total != null) total += mm
+    const code = index === undefined ? null : checked('weather_code', fields[5]?.[index])
+    if (code >= 95) result.thunder = code
+  }
+  result[1] = total
   if (![0,1,2,3].some(j => Number.isFinite(result[j]))) return null
   if (!result[3]) result[4] = null
   return result
 }
+let pointController
 async function loadPoint(background = false) {
+  pointController?.abort()
   const id = ++pointRev,
     p = selected
   if (!background) {
     point = null
     refreshRows()
   }
-  if (!preferPoint || worldMode()) return
+  if (!preferPoint || worldMode() || p.empty) return
+  pointController = new AbortController()
   try {
-    const result = await atPoint(p)
+    const result = await atPoint(p,pointController.signal)
     if (id !== pointRev) return
     point = result
   } catch (e) {
@@ -458,7 +487,16 @@ async function loadPoint(background = false) {
   }
   refreshRows()
 }
+function gridNotice(loading) {
+  const box = $('notice')
+  if (!box) return
+  box.hidden = !!grid && grid.key === model
+  box.classList.toggle('failed',!loading)
+  box.querySelector('span').textContent = loading ? 'Memuat ' + MODELS[model] + '…' : 'Grid belum tersedia'
+  box.querySelector('button').hidden = loading
+}
 async function loadMap(update = false) {
+  gridNotice(true)
   const id = ++gridRev,
     m = model
   if (m==='world') {
@@ -476,6 +514,7 @@ async function loadMap(update = false) {
       if(grid?.key!=='world')grid=null
       toast(grid?'Pembaruan global tertunda. Paket terakhir ditampilkan.':'Grid global belum terbit. Peta dasar dunia tetap tersedia.')
     }
+    gridNotice(false)
     refreshRows()
     return
   }
@@ -486,6 +525,7 @@ async function loadMap(update = false) {
         next = await fetchGrid(m, indexData.models[m], sourceBase)
       } catch (e) {
         // Versi Pages dapat berganti saat pengguna beralih model.
+        if (id !== gridRev) return
         const fresh = await catalog()
         if (id !== gridRev) return
         if (fresh.info.models[m].file === indexData.models[m].file) throw e
@@ -498,6 +538,7 @@ async function loadMap(update = false) {
       grid = next
     } else {
       const { info, base } = await catalog()
+      if (id !== gridRev) return
       const next = await fetchGrid(m, info.models[m], base)
       if (id !== gridRev) return
       indexData = info
@@ -513,6 +554,7 @@ async function loadMap(update = false) {
         : 'Grid belum tersedia. Pilih API titik melalui tombol sumber untuk melihat prakiraan.',
     )
   }
+  gridNotice(false)
   refreshRows()
 }
 
@@ -544,7 +586,9 @@ function checkMulti(m,c,built,global){
   if(!c||c.codec!=='zstd-adaptive'||c.model!==m||c.built!==built||
     ![built,c.run,c.first,c.count,c.cycleEnd].every(Number.isSafeInteger)||
     c.run>built||built-c.run>=108000||c.step!==interval(m)||c.missing!==-32768||
-    c.count<168/c.step||c.count>192/c.step||c.cycles?.length!==c.count||
+    c.first%(c.step*3600)!==0||c.run%21600!==0||
+    c.count<168/c.step||c.count>192/c.step||!Array.isArray(c.cycles)||c.cycles.length!==c.count||
+    !c.cycles.every((v,i)=>v===plannedCycle(c.first+i*c.step*3600,c.run))||
     c.cycleEnd!==c.first+c.count*c.step*3600||
     !Array.isArray(c.fields)||String(c.fields.slice(0,8))!==String(expected.slice(0,8))||
     !c.fields.every((f,i)=>WORLD_FIELDS.includes(f)&&c.fields.indexOf(f)===i))return false

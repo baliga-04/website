@@ -1,7 +1,7 @@
 @font-face {
-  font-family: Jakarta;
-  src: url(jakarta.ttf) format('truetype');
-  font-weight: 200 800;
+  font-family: "IBM Plex Sans";
+  src: url(ibm-plex-sans.woff2) format('woff2');
+  font-weight: 100 700;
   font-display: swap;
 }
 * {
@@ -19,7 +19,7 @@ body {
   margin: 0;
   height: 100%;
   font:
-    16px Jakarta,
+    16px "IBM Plex Sans",
     Arial,
     sans-serif;
   color: var(--navy);

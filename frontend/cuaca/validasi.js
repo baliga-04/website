@@ -6,7 +6,7 @@ const limits = {
   cloud_cover: [0, 100], pressure_msl: [850, 1100], shortwave_radiation: [0, 1600],
   cape: [0, 15000], convective_inhibition: [-2000, 5000],
 }
-const wmoCodes = new Set([0,1,2,3,45,48,51,53,55,56,57,61,63,65,66,67,71,73,75,77,80,81,82,85,86,95,96,99])
+const wmoCodes = new Set([0,1,2,3,45,48,51,53,55,56,57,61,63,65,66,67,71,73,75,77,80,81,82,85,86,95,96,97,99])
 function checked(field, v) {
   if (!Number.isFinite(v)) return null
   if (field === 'weather_code') return wmoCodes.has(v) ? v : null
@@ -55,24 +55,60 @@ function validMeta(m, c, built) {
     /^[a-f0-9]{64}$/.test(c.sha256) && c.file === m + '-' + c.sha256.slice(0, 16) + '.bin'
 }
 
-// Sumber yang sama untuk pin, ringkasan, tabel, grafik dan perbandingan.
+// Batas per jam BMKG Kotim, Buletin Januari 2025 hlm. 5. Kategori memakai
+// rerata interval model. Pertahankan total mm asli untuk angka dan grafik.
+function rainClass(mm, hours = interval()) {
+  if (!Number.isFinite(mm) || mm < 0 || !Number.isInteger(hours) || hours <= 0) return 'Data belum tersedia'
+  if (mm === 0) return 'Tidak hujan'
+  // Bandingkan dengan ambang akumulasi agar 0,3 / 3 tidak jatuh di bawah 0,1.
+  if (mm + 1e-12 < hours / 10) return 'Jejak hujan'
+  if (mm < 5 * hours) return 'Hujan ringan'
+  if (mm < 10 * hours) return 'Hujan sedang'
+  if (mm <= 20 * hours) return 'Hujan lebat'
+  return 'Hujan sangat lebat'
+}
+function amountText(mm) {
+  if (!Number.isFinite(mm) || mm < 0) return '–'
+  return mm > 0 && mm + 1e-12 < 0.1 ? '<0,1' : num(mm)
+}
+function weatherCode(row, hours = interval()) {
+  if (!row) return null
+  const code = row.isGrid ? null : checked('weather_code', row[5])
+  // Hanya sumber kode cuaca yang dapat mendukung klaim petir atau salju.
+  if (row.thunder >= 95) return row.thunder
+  if (code >= 95 || [71,73,75,77,85,86].includes(code)) return code
+  const category = rainClass(row[1], hours)
+  if (category === 'Data belum tersedia') return code
+  if (category === 'Hujan ringan') return 61
+  if (category === 'Hujan sedang') return 63
+  if (category === 'Hujan lebat' || category === 'Hujan sangat lebat') return 65
+  if (code != null && code < 50) return code
+  const cloud = row[6]
+  return !Number.isFinite(cloud) ? null : cloud >= 75 ? 3 : cloud >= 25 ? 2 : 0
+}
+function describe(row, hours = interval()) {
+  if (!row) return 'Data belum tersedia'
+  const code = weatherCode(row, hours)
+  if (code >= 95) return row[1] > 0 ? 'Hujan disertai petir' : 'Badai petir'
+  if ([71,73,75,77,85,86].includes(code)) return 'Salju'
+  if (!Number.isFinite(row[1])) return code == null ? 'Data belum tersedia' : weather(code)
+  return rainClass(row[1], hours)
+}
 // Angka kode ikon grid hanya memilih gambar. Tidak disajikan sebagai kode WMO.
 function gridRow(p, t, g) {
   const row = fromGrid(p, t, g)
   if (!row) return null
   row.isGrid = true
-  const rain = row[1], cloud = row[6]
-  if (rain != null && cloud != null) {
-    row[5] = rain >= 0.05 ? 61 : cloud >= 75 ? 3 : cloud >= 25 ? 2 : 0
-    row.description = rain >= 0.05 ? 'Ada hujan' : 'Awan ' + num(cloud) + '%'
-  }
+  const meta = g?.meta
+  if (meta?.cycles) row.cycle = meta.cycles[(t - meta.first * 1000) / (meta.step * H)]
+  row[5] = weatherCode(row, g?.meta?.step)
   return row
 }
-function describe(row) {
-  if (!row) return 'Data belum tersedia'
-  return row.description || (row[5] == null ? 'Tanpa ikon' : weather(row[5]))
+function sourceName() {
+  if (!worldMode() && preferPoint) return 'API titik'
+  const res = rows[step]?.resolution ?? (!worldMode() && grid?.key === model ? dataShape(grid).res : null)
+  return res ? 'Grid ' + resolutionText(res) : 'Grid belum tersedia'
 }
-function sourceName() { return worldMode() ? (!rows[step]?'Grid belum tersedia':'Grid ' + resolutionText(rows[step].resolution)) : preferPoint ? 'API titik' : model==='gfs'&&grid?.key==='gfs'?'Grid '+resolutionText(dataShape(grid).res):'Grid peta' }
 function selectedRow(t) {
   return preferPoint ? sample(model, t) : gridRow(selected, t, grid)
 }
@@ -103,10 +139,17 @@ function compareAt(m, t, read) {
   const end = read(t)
   if (!end) return null
   const row = end.slice()
+  if (end.isGrid) row.isGrid = true
+  if (end.thunder) row.thunder = end.thunder
   if (interval(m) === 3) {
     const before = read(t - dt)
-    row[1] = Number.isFinite(before?.[1]) && Number.isFinite(end[1]) ? before[1] + end[1] : null
+    // Pada riwayat, dua interval bersebelahan bisa memiliki siklus berbeda.
+    if (before && before.cycle !== end.cycle) row.mixedCycles = true
+    row[1] = !row.mixedCycles && Number.isFinite(before?.[1]) && Number.isFinite(end[1])
+      ? before[1] + end[1] : null
+    if (before?.thunder && !row.thunder) row.thunder = before.thunder
   }
+  if (row.isGrid) row[5] = weatherCode(row, 6)
   return row
 }
 

@@ -450,6 +450,7 @@ window.bmkgNowcast = (() => {
   }
 
   function layerStatus(count, incomplete, stale) {
+    toggle.dataset.feed = !checkedAt && busy ? 'loading' : stale ? 'unavailable' : incomplete ? 'partial' : 'ok'
     const visible = enabled && following
     const paused = enabled && !following
     const state = !checkedAt && busy ? 'Memuat data BMKG' : stale ? 'Data BMKG belum tersedia' :

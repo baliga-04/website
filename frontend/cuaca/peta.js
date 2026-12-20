@@ -33,13 +33,16 @@ let cities = [],
   worldIslands = [],
   lastMap = false
 const layerUnits = [' km/jam', ' mm', '°C', '%', '%', ' hPa', ' W/m²', ' J/kg', ' J/kg']
-const displayUnit = () => layer === 1 ? ' mm/' + interval() + ' jam' : layerUnits[layer]
+const displayUnit = () => layer === 1 ? ' mm/' + interval() + ' jam' :
+  layer === 0 ? ' ' + (window.mapPrefs?.windUnit() || 'km/jam') : layerUnits[layer]
+const mapNumber = v => layer === 1 ? esc(amountText(v)) :
+  layer === 0 ? (window.mapPrefs?.wind(v) ?? num(v)) : num(v)
 const cityUnits = ['', '', '°', '%', '%', '', '', '', '']
 const compass = ['U', 'TL', 'T', 'TG', 'S', 'BD', 'B', 'BL']
 const dirText = (deg) => compass[Math.round(((deg % 360) + 360) % 360 / 45) % 8]
 const valueText = (v) => {
   const val = v?.[layers[layer][2]]
-  return Number.isFinite(val) ? num(val) + displayUnit() : '–'
+  return Number.isFinite(val) ? mapNumber(val) + displayUnit() : '–'
 }
 function hasLayer(i) {
   const name = layers[i][6]
@@ -54,15 +57,17 @@ function interpAt(qLat, qLon) {
   return { val: row[layers[layer][2]], dir: layer === 0 ? row[4] : null, resolution:row.resolution }
 }
 function showProbe(cx, cy) {
+  window.explore?.highlight(null)
   if (!lastMap || !w || !h) return (probe.hidden = true)
   const pLat = toLat(cy),
     pLon = toLon(cx)
+  if (!worldMode() && !regionalPoint(pLat, pLon)) return (probe.hidden = true)
   const res = interpAt(pLat, pLon)
   if (!res || !Number.isFinite(res.val)) return (probe.hidden = true)
   const extra = res.dir != null ? ' · dari ' + dirText(res.dir) + ' (' + Math.round(res.dir)%360 + '°) → ' + dirText(res.dir+180) : ''
   probe.innerHTML =
     '<strong>' +
-    num(res.val) +
+    mapNumber(res.val) +
     displayUnit() +
     extra +
     '</strong><small>' +
@@ -71,11 +76,13 @@ function showProbe(cx, cy) {
     pLon.toFixed(2).replace('.', ',') +
     '°'+(res.resolution?' · grid '+resolutionText(res.resolution):'')+'</small>'
   probe.hidden = false
+  window.explore?.highlight(res.val)
   const left = cx + 14 + probe.offsetWidth > w ? cx - probe.offsetWidth - 12 : cx + 14
   const top = cy - probe.offsetHeight - 10 < 8 ? cy + 16 : cy - probe.offsetHeight - 10
   probe.style.left = clamp(left, 8, Math.max(8, w - probe.offsetWidth - 8)) + 'px'
   probe.style.top = clamp(top, 8, Math.max(8, h - probe.offsetHeight - 8)) + 'px'
 }
+const regionalPoint = (y, x) => y >= S && y <= T && x >= W && x <= E
 function pickPoint(cx, cy) {
   const pLat = toLat(cy),
     pLon = toLon(cx)
@@ -86,15 +93,20 @@ function pickPoint(cx, cy) {
     if(warn)window.bmkgNowcast.showPoint(warn)
     return
   }
-  if (pLat < S || pLat > T || pLon < W || pLon > E) return
+  if (!regionalPoint(pLat, pLon)) {
+    toast('Di luar cakupan prakiraan Indonesia. Pilih peta dunia untuk melihat data di sini.')
+    return
+  }
   const p = freePoint(pLat, pLon)
   const warn = window.bmkgNowcast?.atPoint(p)
   choose(p, false, !!warn)
   if (warn) window.bmkgNowcast.showPoint(warn)
-  if (p.uncertain) toast('Zona belum pasti. WIB dipakai sementara. Pilih zona lewat ringkasan titik.')
+  if (p.uncertain) toast('Zona belum pasti. ' + ZONES[p.offset] + ' dipakai sementara. Pilih zona lewat ringkasan titik.')
 }
 let tilePalette=null
 function field() {
+  probe.hidden = true
+  window.explore?.highlight(null)
   if (!hasLayer(layer)) {
     const prevTitle = layers[layer][0]
     layer = 0
@@ -121,15 +133,21 @@ function field() {
   lastMap = o >= 0
   wind = null
   if (!lastMap) return
+  const scaleKey = [model,layer,displayUnit(),...breaks].join('|')
+  if ($('scale').dataset.key !== scaleKey) {
+  $('scale').dataset.key = scaleKey
+  delete $('scale').dataset.reading
   $('scale').innerHTML =
     (idx === 2 ? 'Kelembapan' : fieldName === 'convective_inhibition' ? '|CIN|' : title) +
     ' <span>· ' +
-    (layer === 1 ? 'mm / ' + interval() + ' jam' : unit) +
+    displayUnit().trim() +
     '</span><div class="strip" style="background:linear-gradient(90deg,' +
     colors.join(',') +
     ')"></div><div class="numbers">' +
-    breaks.map((v,i) => '<div>' + ((worldMode()||model==='gfs') ? num(v)+(i===breaks.length-1&&[0,1].includes(layer)?'+':'') : fmt(v, layer)) + '</div>').join('') +
+    breaks.map((v,i) => '<div style="left:' + i*100/(breaks.length-1) + '%">' + mapNumber(v) +
+      (i===breaks.length-1&&[0,1].includes(layer)?'+':'') + '</div>').join('') +
     '</div>'
+  }
   const {nx,ny}=dataShape(drawing), N=nx*ny
   if(sheet.width!==nx||sheet.height!==ny){sheet.width=nx;sheet.height=ny}
   const ctx = sheet.getContext('2d'),
@@ -166,7 +184,8 @@ function weatherTileSheet(d,t) {
   canvas.width=nx;canvas.height=ny
   const ctx=canvas.getContext('2d'), im=ctx.createImageData(nx,ny)
   for(let i=0;i<N;i++){
-    const v=fieldName==='wind'?Math.hypot(d.values[o+3*stride+i],d.values[o+4*stride+i])*.36:
+    const v=fieldName==='wind'?Math.hypot(gridValue('wind_u_component_10m',d.values[o+3*stride+i]),
+      gridValue('wind_v_component_10m',d.values[o+4*stride+i]))*3.6:
       gridValue(fieldName,d.values[o+fIdx*stride+i])
     if(!Number.isFinite(v))continue
     let j=0;while(j<breaks.length-2&&v>breaks[j+1])j++
@@ -215,39 +234,74 @@ function reliefTile(l, x, y) {
   img.src = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + id + '.png'
   return null
 }
-// Bingkai koordinat di luar cakupan model. Jangan warnai area tanpa data
-// dengan warna dari skala prakiraan.
-function drawMargins(c) {
-  const left = xpos(W), right = xpos(E), top = ypos(T), bottom = ypos(S)
-  if (left <= 0 && right >= w && top <= 0 && bottom >= h) return
+// Garis pantai memakai proyeksi Mercator yang sama di kedua sisi batas
+// cakupan. Hanya raster cuaca yang dipotong sesuai domain model.
+const contextNames = [
+  [133, -24, 'AUSTRALIA'], [105, 17, 'LAOS'], [105, 34, 'TIONGKOK'],
+  [79, 22, 'INDIA'], [95, 21, 'MYANMAR'],
+  [121.5, 17, 'FILIPINA'], [172, -42, 'SELANDIA BARU'],
+  [77, -5, 'Samudra Hindia'], [163, 1, 'Samudra Pasifik'],
+  [134, 24, 'Laut Filipina'], [97, -29, 'Samudra Hindia'],
+]
+const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
+let mapControls = []
+function drawContext(c) {
+  const l = xpos(W), r = xpos(E), t = ypos(T), b = ypos(S)
+  if (l <= 0 && r >= w && t <= 0 && b >= h) return
+  const occupied = [...mapControls, [l, t, r, b]]
   c.save()
   c.beginPath()
   c.rect(0, 0, w, h)
-  c.rect(left, top, right - left, bottom - top)
+  c.rect(l, t, r - l, b - t)
   c.clip('evenodd')
-  c.strokeStyle = '#96bfd424'
-  c.fillStyle = '#b8cedb'
-  c.font = '10px system-ui'
-  c.textAlign = 'center'
-  c.textBaseline = 'middle'
+  c.save()
+  c.translate(xpos(0), ypos(0))
+  c.scale(k, -k)
+  c.fillStyle = '#365766'
+  c.strokeStyle = '#72919c'
+  c.lineWidth = .85 / k
+  drawPaths(c, islands, true)
+  c.restore()
+  c.strokeStyle = '#a9d1dd21'
   c.beginPath()
-  for (let x = -180; x <= 180; x += 10) {
-    const px = Math.round(xpos(x)) + 0.5
-    if (px < 0 || px > w) continue
-    c.moveTo(px, 0)
-    c.lineTo(px, h)
-    if (px > left + 16 && px < right - 16 && bottom < h - 110)
-      c.fillText(Math.abs(x) + (x < 0 ? '°BB' : '°BT'), px, bottom + 15)
+  const interval = k < 12 ? 15 : k < 22 ? 10 : 5
+  for (let x = -180; x <= 180; x += interval) {
+    const px = xpos(x)
+    c.moveTo(px, 0); c.lineTo(px, h)
   }
-  for (let y = -80; y <= 80; y += 10) {
-    const py = Math.round(ypos(y)) + 0.5
-    if (py < 0 || py > h) continue
-    c.moveTo(0, py)
-    c.lineTo(w, py)
-    if (left > 58 && py > top + 12 && py < Math.min(bottom - 12, h - 95))
-      c.fillText(Math.abs(y) + (y < 0 ? '°LS' : y > 0 ? '°LU' : '°'), left - 30, py)
+  for (let y = -75; y <= 75; y += interval) {
+    const py = ypos(y)
+    c.moveTo(0, py); c.lineTo(w, py)
   }
   c.stroke()
+  c.textAlign = 'center'
+  c.textBaseline = 'middle'
+  const label = (x,y,name,color) => {
+    const half = c.measureText(name).width / 2 + 6
+    const box = [x-half,y-12,x+half,y+12]
+    if (box[0]<5 || box[2]>w-5 || box[1]<4 || box[3]>h-4 ||
+        occupied.some(rect => overlaps(box, rect))) return false
+    c.fillStyle = color
+    c.fillText(name, x, y)
+    occupied.push(box)
+    return true
+  }
+  c.font = '600 11px "IBM Plex Sans", sans-serif'
+  const margins = [[0,0,l,h],[r,0,w,h],[0,0,w,t],[0,b,w,h]]
+  margins.sort((a,b) => (b[2]-b[0])*(b[3]-b[1]) - (a[2]-a[0])*(a[3]-a[1]))
+  for (const text of ['Di luar cakupan model', 'Tanpa data']) {
+    if (margins.some(([x,y,right,bottom]) => right-x>70 && bottom-y>30 &&
+        [.5,.7,.3,.84,.16].some(f => label((x+right)/2, y+(bottom-y)*f, text, '#def0f5')))) break
+  }
+  if (islands.length) for (const [lon,lat,name] of contextNames) {
+    const ocean = name !== name.toUpperCase()
+    c.font = ocean ? 'italic 12px "IBM Plex Sans", sans-serif' : '600 10px "IBM Plex Sans", sans-serif'
+    label(xpos(lon), ypos(lat), name, ocean ? '#a0becc' : '#bfd2d8')
+  }
+  c.strokeStyle = '#c9e6efaf'
+  c.lineWidth = 2.5
+  c.setLineDash([5, 5])
+  c.strokeRect(l, t, r-l, b-t)
   c.restore()
 }
 function terrain() {
@@ -256,7 +310,7 @@ function terrain() {
   const [west,south,east,north] = mapBounds()
   c.fillStyle = '#193748'
   c.fillRect(0, 0, w, h)
-  if (!worldMode() && !cycloneView) drawMargins(c)
+  if (!worldMode()) drawContext(c)
   c.save()
   c.beginPath()
   if(worldMode()) c.rect(xpos(-180),ypos(90),k*360,ypos(-90)-ypos(90))
@@ -306,80 +360,116 @@ function terrain() {
   c.strokeStyle = '#052f53a6'
   c.lineWidth = 1.1 / k
   c.fillStyle = lastMap ? '#e3f9ff12' : '#62acac'
-  for (const p of (worldMode()?worldIslands:islands)) {
-    c.fill(p, 'evenodd')
-    c.stroke(p)
-  }
+  drawPaths(c, worldMode() ? worldIslands : islands, true)
   c.setLineDash([3 / k, 3 / k])
   c.lineWidth = 0.85 / k
   c.strokeStyle = '#04284199'
-  if(!worldMode()) for (const p of boundaries) c.stroke(p)
+  if(!worldMode()) drawPaths(c, boundaries, false)
   c.restore()
   window.bmkgNowcast?.draw(c)
 }
-function mapBaseScale() {
-  const phone = w <= 650
-  const usable = phone ? w - 70 : w < 900 ? w - 176 : w - 2 * ($('layers').offsetWidth + 22)
-  const [west,south,east,north] = mapBounds()
-  return worldMode()?Math.min(w/360,h/180):cycloneView ? Math.min(Math.max(1,usable)/(east-west),h/(merc(north)-merc(south))) :
-    Math.min(w / 51, Math.max(1, usable) / 47, h / 18.8)
+// Pengukuran relatif terhadap kanvas, termasuk saat panel berubah ukuran.
+function readMapControls() {
+  const frame = map.getBoundingClientRect()
+  const rect = el => {
+    const r = el?.getBoundingClientRect()
+    return r?.width && r.height ? [r.left-frame.left,r.top-frame.top,r.right-frame.left,r.bottom-frame.top] : null
+  }
+  const rail = $('layer-panel')
+  const panel = rail && getComputedStyle(rail).position !== 'static' ? rect(rail) : rect($('layers'))
+  const tools = rect($('tools'))
+  const keys = ['status','bmkg-layer','cyclone-layer','cyclone-list'].map(id => rect($(id))).filter(Boolean)
+  const scale = rect($('scale')) || rect($('notice')), credits = rect($('credits'))
+  mapControls = [panel,tools,scale,credits,rect($('alert-layer')),rect($('warn-tip')),...keys].filter(Boolean)
+  const bar = panel && panel[2] - panel[0] > w/2
+  const left = !bar && panel && w > 650 ? Math.min(panel[2]+10, w*.28) : 10
+  const right = tools ? Math.max(tools[0]-8, w*.55) : w-10
+  // Tombol kanan atas berada di laut utara Papua, jauh dari wilayah Aceh.
+  const top = Math.min(h*.48, Math.max(8,bar ? panel[3]+6 : 0,
+    ...keys.map(r => r[3]+6 - (r[0]>w*.77 ? h*.25 : r[0]>w*.32 ? h*.025 : 0))))
+  const bottom = Math.max(h*.66, Math.min(
+    scale && scale[2] > w*.42 ? scale[1]-4 : h-5,
+    credits && credits[0]<w*.77 ? credits[1]-5 : h-5,
+  ))
+  return {left,right,top,bottom}
 }
-function paint() {
+// Ekstrem idn_provinces.geojson dengan ruang untuk pulau terluar.
+const indonesia = {west:94.7,east:141.4,north:regionalMerc(6.25),south:regionalMerc(-11.35)}
+function mapBaseScale(view = readMapControls()) {
+  if (worldMode()) return Math.min(w/360,h/180)
+  const {left,right,top,bottom} = view
+  if (cycloneView) return Math.min((right-left)/100,h/(merc(30)-merc(-30)))
+  return Math.max(.1, Math.min((right-left)/(indonesia.east-indonesia.west),
+    (bottom-top)/(indonesia.north-indonesia.south)))
+}
+function markerTag(sx,sy,value,avoid) {
+  const compact = w <= 650 && h < 350, height = compact ? 28 : 40
+  const width = Math.min(w-16, (compact ? 30 : 44) + Math.min(compact ? 160 : 220,
+    selected.name.length*(compact ? 7 : 8.5)) + value.length*(compact ? 8 : 10))
+  // Cari ruang kosong di sekitar pin tanpa menggeser koordinatnya.
+  const half = width/2
+  const centers = [sx,...mapControls.flatMap(r => [r[0]-half-7,r[2]+half+7])]
+    .map(x=>clamp(x,half+8,w-half-8)).sort((a,b)=>Math.abs(a-sx)-Math.abs(b-sx))
+  for (const below of [false,true]) {
+    const y = below ? sy+19+height : sy-19
+    if (y-height < 3 || y > h-3) continue
+    for (const x of centers) {
+      if (Math.abs(x-sx) > half+8) continue
+      const box = [x-half-3,y-height-3,x+half+3,y+3]
+      if (avoid.some(r=>overlaps(r,box))) continue
+      avoid.push(box)
+      const tip = clamp(sx-x+half,12,width-12)
+      return '<div class="tag '+(below?'below':'')+'" style="left:'+x+'px;top:'+y+'px;width:max-content;max-width:'+width+
+        'px;--tag-tip:clamp(12px,calc(50% + '+(tip-half)+'px),calc(100% - 12px))"><span style="max-width:none">'+
+        esc(selected.name)+'</span><b>'+value+'</b></div>'
+    }
+  }
+  // Jika tak cukup ruang, pertahankan pin dan ringkasan di panel bawah.
+  return ''
+}
+function paint(protectPin = false) {
   if (!w || !h) return
-  // Sisakan ruang untuk tombol di tepi peta, terutama di layar pendek.
-  const phone = w <= 650
+  const view = readMapControls()
   const [west,south,east,north] = mapBounds()
-  k = mapBaseScale() * z
-  const halfWidth = w / (2 * k)
-  if (z === 1 || halfWidth >= (east - west) / 2) {
-    // Pada skala nasional pusatkan grid di ruang yang bebas dari kontrol.
-    const spare = Math.max(0, w - (east - west) * k)
-    lon = (west + east) / 2 + (worldMode()?0:phone ? Math.min(20, (w - 47 * k) / 2) :
-      w < 900 ? -Math.min(14, spare / 2) : 0) / k
-  } else lon = clamp(lon, west + halfWidth, east - halfWidth)
-  const half = Math.min((merc(north) - merc(south)) / 2, h / (2 * k))
-  lat = inv(clamp(merc(lat), merc(south) + half, merc(north) - half))
+  k = mapBaseScale(view) * z
+  if (z === 1 && !worldMode() && !cycloneView) {
+    lon = (indonesia.west + indonesia.east)/2 + (w - view.left - view.right)/(2*k)
+    lat = inv((indonesia.south + indonesia.north)/2 + (view.top + view.bottom - h)/(2*k))
+  } else {
+    const halfWidth = Math.min((east-west)/2, w/(2*k))
+    const half = Math.min((merc(north)-merc(south))/2, h/(2*k))
+    lon = clamp(lon, west + halfWidth, east - halfWidth)
+    lat = inv(clamp(merc(lat), merc(south) + half, merc(north) - half))
+    // Jika panel mengubah tinggi peta hingga menutup pin, geser tampilan
+    // sesedikit mungkin. Panning pengguna tidak pernah mengikuti pin.
+    if (protectPin === true && pinned && z>1 && !worldMode() && !cycloneView) {
+      const x = xpos(selected.lon), y = ypos(selected.lat)
+      const safe = v => v>=13 && v<=h-13 && !mapControls.some(r=>overlaps([x-13,v-13,x+13,v+13],r))
+      if (x>0 && x<w && y>0 && y<h && !safe(y)) {
+        const options = mapControls.flatMap(r=>[r[1]-14,r[3]+14]).filter(safe)
+        const target = options.sort((a,b)=>Math.abs(a-y)-Math.abs(b-y))[0]
+        if (target != null) lat = inv(clamp(merc(lat)+(target-y)/k, merc(south)+half, merc(north)-half))
+      }
+    }
+  }
   terrain()
   air.clearRect(0, 0, w, h)
+  scheduleFlow()
   const sx = xpos(selected.lon),
     sy = ypos(selected.lat)
-  const frame = map.getBoundingClientRect()
-  const avoid = [
-    [0, h - 95, 290, h],
-    [w - 250, h - 25, w, h],
-    [w - 74, 0, w, 245],
-    ...['layers', 'status', 'bmkg-layer', 'cyclone-layer', 'cyclone-list'].map(id => {
-      const b = $(id).getBoundingClientRect()
-      return [b.left - frame.left, b.top - frame.top, b.right - frame.left, b.bottom - frame.top]
-    }),
-  ]
+  const avoid = [...mapControls]
   let html = ''
   if (pinned && sx > 0 && sx < w && sy > 0 && sy < h) {
-    const compact = w <= 650 && h < 350
-    // Leave room for the scale when the forecast is open on a small phone.
-    const y = compact ? clamp(sy < 165 ? sy + 48 : sy - 15, 143, h - (w <= 370 ? 54 : 59))
-      : sy < (w < 650 ? 167 : 110) ? sy + 70 : sy - 19
-    const tagHalf = Math.max(115, selected.name.length * 4.6 + 68)
-    const tx = clamp(sx, w > 650 && sy < 460 ? 225 : tagHalf, w - tagHalf)
-    avoid.unshift([tx - tagHalf - 10, y - 48, tx + tagHalf + 10, y + 26])
+    avoid.unshift([sx-14,sy-14,sx+14,sy+14])
+    const value = preferPoint && rows[step]?.[layers[layer][2]] != null
+      ? valueText(rows[step]) + ' · API'
+      : valueText(fromGrid(selected, times[step])) + (preferPoint ? ' · Grid' : '')
     html =
       '<div class="pin' + (selected.device ? ' device' : '') + '" style="left:' +
       sx +
       'px;top:' +
       sy +
-      'px"></div><div class="tag ' +
-      (y > sy ? 'below' : '') +
-      '" style="left:' +
-      tx +
-      'px;top:' +
-      y +
-      'px"><span>' +
-      esc(selected.name) +
-      '</span><b>' +
-      (preferPoint && rows[step]?.[layers[layer][2]] != null
-        ? valueText(rows[step]) + ' · API'
-        : valueText(fromGrid(selected, times[step])) + (preferPoint ? ' · Grid' : '')) +
-      '</b></div>'
+      'px"></div>' + markerTag(sx,sy,value,avoid)
   }
   for (const [i, p] of (worldMode()&&z<4?[]:cities.entries())) {
     const u = xpos(p.lon),
@@ -407,15 +497,20 @@ function paint() {
       'px">' +
       esc(p.name) +
       '<span>' +
-      (Number.isFinite(cellVal) ? num(cellVal) + cityUnits[layer] : '–') +
+      (Number.isFinite(cellVal) ? mapNumber(cellVal) + cityUnits[layer] : '–') +
       '</span></button>'
   }
-  $('labels').innerHTML = html
+  if (html !== lastLabels) {
+    $('labels').innerHTML = html
+    lastLabels = html
+  }
   window.cycloneLayer?.draw()
   $('plus').disabled = z >= 45
   $('minus').disabled = (multi?worldMode():model!=='gfs') && z <= 1
   scheduleWeatherTiles()
+  window.mapPrefs?.schedule()
 }
+let lastLabels = ''
 function zoom(f, x = w / 2, y = h / 2) {
   if(f<1&&z<=1&&!worldMode()){
     // IFS/AIFS hanya regional. Jangan ganti model diam-diam saat zoom.
@@ -442,7 +537,7 @@ function focusMap(all = false) {
   lat = all ? -2 : selected.lat
   lon = all ? 118 : selected.lon
   z = all ? 1 : Math.min(34, Math.max(7, Math.min(w / 4, h / 1.65) / (k / z)))
-  paint()
+  paint(true)
 }
 let dots = [],
   prev = 0
@@ -456,18 +551,31 @@ function resize() {
   w = map.clientWidth
   h = map.clientHeight
   if (!w || !h) return
-  const ratio = Math.min(2, window.devicePixelRatio)
+  const ratio = Math.min(2, window.devicePixelRatio || 1)
+  const bw = Math.round(w*ratio), bh = Math.round(h*ratio)
   for (const ctx of [surface, air]) {
-    ctx.canvas.width = w * ratio
-    ctx.canvas.height = h * ratio
-    ctx.scale(ratio, ratio)
+    if (ctx.canvas.width !== bw) ctx.canvas.width = bw
+    if (ctx.canvas.height !== bh) ctx.canvas.height = bh
+    ctx.setTransform(bw/w, 0, 0, bh/h, 0, 0)
   }
-  dots = Array.from({ length: Math.round((w * h) / 570) }, () => resetDot({}))
-  paint()
+  const count = Math.min(4000,Math.round(w*h/570))
+  if (dots.length > count) dots.length = count
+  while (dots.length < count) dots.push(resetDot({}))
+  paint(true)
+}
+let flowFrame = 0
+function scheduleFlow() {
+  if (anim && wind && w && h && !document.hidden) {
+    if (!flowFrame) flowFrame = requestAnimationFrame(flow)
+  } else if (flowFrame) {
+    cancelAnimationFrame(flowFrame)
+    flowFrame = 0
+  }
 }
 function flow(now) {
-  requestAnimationFrame(flow)
-  if (!anim || !wind || now - prev < 32 || document.hidden) return
+  flowFrame = 0
+  scheduleFlow()
+  if (!flowFrame || now - prev < 32) return
   prev = now
   air.globalCompositeOperation = 'destination-in'
   air.fillStyle = 'rgba(0,0,0,.83)'
@@ -475,42 +583,69 @@ function flow(now) {
   air.globalCompositeOperation = 'source-over'
   air.strokeStyle = layer === 0 ? '#ffffffa8' : '#ffffff59'
   air.lineWidth = 1.2
+  const global = worldMode(), g = global ? WORLD : dataShape(grid)
+  const {nx,ny} = g, centerY = merc(lat)
+  air.save()
+  air.beginPath()
+  air.rect(xpos(g.west), ypos(global ? 90 : T), k*(global ? 360 : E-W),
+    global ? k*180 : ypos(S)-ypos(T))
+  air.clip()
   air.beginPath()
   for (const p of dots) {
     if (--p.age < 0 || p.x < 0 || p.x >= w || p.y < 0 || p.y >= h) resetDot(p)
-    const g=worldMode()?WORLD:dataShape(grid),nx=g.nx,ny=g.ny
-    const x = (lon + (p.x - w / 2) / k - g.west) / g.res,
-      y = (inv(merc(lat) - (p.y - h / 2) / k) - g.south) / g.res
+    const dx = toLon(p.x), dy = inv(centerY - (p.y - h/2)/k)
+    const x = (dx-g.west)/g.res, y = (dy-g.south)/g.res
     if (x < 0 || y < 0 || x >= nx - 1 || y >= ny - 1) continue
     const a = x % 1,
       b = y % 1,
       n = Math.floor(y) * nx + Math.floor(x)
-    const at = (A) =>
-      (A[n] * (1 - a) + A[n + 1] * a) * (1 - b) + (A[n + nx] * (1 - a) + A[n + nx + 1] * a) * b
-    const fine=worldMode()?worldFineVector({lon:toLon(p.x),lat:toLat(p.y)},times[step]):null
+    const at = A => {
+      if (A[n] === -32768 || A[n+1] === -32768 || A[n+nx] === -32768 || A[n+nx+1] === -32768) return NaN
+      return (A[n] * (1 - a) + A[n + 1] * a) * (1 - b) + (A[n + nx] * (1 - a) + A[n + nx + 1] * a) * b
+    }
+    const fine = global ? worldFineVector({lon:dx,lat:dy},times[step]) : null
+    const u = fine ? fine[0] : at(wind[0]), v = fine ? fine[1] : at(wind[1])
+    if (!Number.isFinite(u) || !Number.isFinite(v)) continue
     air.moveTo(p.x, p.y)
     // Longitude degrees are narrower at high latitude on the world map.
-    const east=worldMode()?Math.max(.01,Math.cos(toLat(p.y)*rad)):1
-    p.x += (fine?fine[0]:at(wind[0])) * 0.038 / east
-    p.y -= (fine?fine[1]:at(wind[1])) * 0.038
+    const east = global ? Math.max(.01,Math.cos(dy*rad)) : 1
+    p.x += u * 0.038 / east
+    p.y -= v * 0.038
     air.lineTo(p.x, p.y)
   }
   air.stroke()
+  air.restore()
 }
-function geoPaths(obj,global=false) {
-  return obj.features.flatMap((f) => {
-      const g = f.geometry
-      return (g.type === 'Polygon' ? [g.coordinates] : g.coordinates)
-        .filter((poly) => global || poly[0].some(([x, y]) => x >= 60 && x <= 170 && y >= -35 && y <= 35))
-        .map((poly) => {
-          const p = new Path2D()
-          for (const ring of poly) {
-            ring.forEach(([x, y], i) => (i ? p.lineTo(x, global?y:regionalMerc(y)) : p.moveTo(x, global?y:regionalMerc(y))))
-            p.closePath()
-          }
-          return p
-        })
-    })
+function geoPaths(obj, global = false) {
+  // Simpan batas poligon agar zoom tidak menggambar pulau di luar layar.
+  const paths = []
+  for (const {geometry: g} of obj.features) {
+    for (const poly of g.type === 'Polygon' ? [g.coordinates] : g.coordinates) {
+      const path = new Path2D()
+      let west = Infinity, east = -Infinity, north = -Infinity, south = Infinity
+      for (const ring of poly) {
+        for (let i=0; i<ring.length; i++) {
+          const [x,lat] = ring[i], y = global ? lat : regionalMerc(lat)
+          west = Math.min(west,x); east = Math.max(east,x)
+          south = Math.min(south,y); north = Math.max(north,y)
+          if (i) path.lineTo(x,y)
+          else path.moveTo(x,y)
+        }
+        path.closePath()
+      }
+      paths.push({path,west,east,south,north})
+    }
+  }
+  return paths
+}
+function drawPaths(c, paths, fill) {
+  const west = toLon(-1), east = toLon(w+1),
+    north = merc(lat)+(h/2+1)/k, south = merc(lat)-(h/2+1)/k
+  for (const item of paths) {
+    if (item.east < west || item.west > east || item.north < south || item.south > north) continue
+    if (fill) c.fill(item.path,'evenodd')
+    c.stroke(item.path)
+  }
 }
 let worldOutlineTask
 function loadWorldOutlines(){
@@ -525,11 +660,24 @@ async function outlines() {
       const geo = await getJSON('data/' + f + '.geojson')
       if (i) {
         indexProvinces(geo)
-        if (!worldMode() && selected.custom && !selected.manual) {
+        if (!worldMode() && selected.custom && !selected.manual && (!selected.restored || selected.uncertain)) {
           const updated = selected.device
             ? devicePoint(selected.lat, selected.lon, selected.accuracy)
             : freePoint(selected.lat, selected.lon)
-          if (updated.province) choose(updated, false)
+          if (updated.province && selected.restored) {
+            // Perbarui zona yang belum pasti tanpa mengubah titik GPS, judul,
+            // pembesaran, atau status panel yang baru dipulihkan.
+            const at = following ? Date.now() : times[step]
+            selected.offset = updated.offset
+            selected.province = updated.province
+            selected.uncertain = false
+            period()
+            step = nearest(at)
+            refreshRows()
+          } else if (updated.province) {
+            if (selected.coordinate) Object.assign(updated,{coordinate:true,path:selected.path})
+            choose(updated, false, true)
+          }
         }
       }
       const p = geoPaths(geo)
@@ -540,16 +688,29 @@ async function outlines() {
   )
 }
 function mapEvents() {
+  // Perubahan ukuran kontrol tidak selalu mengubah ukuran kanvas.
+  const controls = new ResizeObserver(() => {
+    if (w && h && map.clientWidth === w && map.clientHeight === h) paint()
+  })
+  for (const el of [$('layer-panel') || $('layers'),$('tools'),$('status'),$('scale'),$('notice'),$('credits')]) {
+    if (el) controls.observe(el)
+  }
+  // Pindah monitor dapat mengubah DPR walau dimensi CSS tetap sama.
+  function followPixelRatio() {
+    const media = matchMedia('(resolution: '+window.devicePixelRatio+'dppx)')
+    media.addEventListener('change', () => { resize(); followPixelRatio() }, {once:true})
+  }
+  followPixelRatio()
   $('layers').innerHTML = layers
     .map(
       (a, i) =>
         '<button data-index="' +
         i +
-        '" title="' +
-        (i === 3 ? 'Kelembapan' : a[0]) +
+        '" aria-label="' + esc(a[0]) + '" title="' +
+          (['Angin permukaan','Akumulasi presipitasi','Suhu udara','Kelembapan relatif','Tutupan awan','Tekanan muka laut','Radiasi gelombang pendek','CAPE · energi potensial konvektif','CIN · hambatan konveksi'][i]) +
         '">' +
         icon(a[3]) +
-        a[0] +
+          '<span>' + a[0] + '</span>' +
         '</button>',
     )
     .join('')
@@ -558,6 +719,7 @@ function mapEvents() {
     if (el && !el.disabled) {
       layer = +el.dataset.index
       field()
+      window.explore?.drawTrend()
       paint()
     }
   }
@@ -580,12 +742,13 @@ function mapEvents() {
     anim = !anim
     $('anim').setAttribute('aria-pressed', anim)
     air.clearRect(0, 0, w, h)
+    scheduleFlow()
   }
   map.onwheel = (e) => {
     e.preventDefault()
     zoom(
       Math.exp(-clamp(e.deltaY, -150, 150) * 0.0018),
-      e.clientX,
+      e.clientX - map.getBoundingClientRect().left,
       e.clientY - map.getBoundingClientRect().top,
     )
   }
@@ -618,7 +781,10 @@ function mapEvents() {
       if (pointers.size === 0 && e.pointerType === 'mouse' && !e.target.closest('button')) {
         const box = map.getBoundingClientRect()
         showProbe(e.clientX - box.left, e.clientY - box.top)
-      } else probe.hidden = true
+      } else {
+        probe.hidden = true
+        window.explore?.highlight(null)
+      }
       return
     }
     probe.hidden = true
@@ -657,5 +823,5 @@ function mapEvents() {
       if (warn) window.bmkgNowcast.showPoint(warn)
     }
   }
-  requestAnimationFrame(flow)
+  document.addEventListener('visibilitychange',scheduleFlow)
 }

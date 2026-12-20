@@ -1,0 +1,229 @@
+body, select {font-family:"IBM Plex Sans",Arial,sans-serif}
+#map, #scale, #dock, #modal {font-variant-numeric:tabular-nums}
+body button:active:not(:disabled),body a:active {opacity:.78}
+body :is(button, input, select, a):focus-visible {outline:2px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 3px white}
+:is(header,.timeline) :is(button,select,a):focus-visible {outline-color:white;box-shadow:0 0 0 2px var(--ink)}
+header .brand {font-weight:600;font-size:clamp(17px,1.32vw,21px)}
+header .brand small {font-size:10px;font-weight:500;line-height:1.1}
+header .lookup {border-radius:6px}
+header .about #warnings:not([data-state=hit]), header .about #model {background-color:transparent;border:1px solid #ffffff50;color:white}
+header .about #warnings:not([data-state=hit]) b {background:white;color:var(--ink);font-weight:650;border-radius:5px}
+header .about #model {appearance:auto;background-image:none;padding:0 8px}
+header #model option {color:var(--ink);background:white}
+header .about #warnings:hover, header .about #model:hover {background-color:#ffffff20}
+header .about #warnings,header .about #model,header .identcloud {border-radius:6px;font-weight:550}
+#hits .search-item:hover,#hits [aria-selected=true] {background:#e7edef;box-shadow:inset 3px 0 var(--ink)}
+main .map-keys #status, main #scale, main .tag, main #probe {background:var(--ink);border-radius:7px}
+main #tools #anim[aria-pressed=true],main #tools #center.located,main #tools #world-view[aria-pressed=true] {color:white}
+main #layer-panel {background:white;border-radius:10px}
+main #layer-panel #layer-menu {background:#eaf0f2}
+main #layer-panel #layers button {background:white}
+main #bmkg-layer:not([data-feed=unavailable]) b {color:var(--ink)}
+main #bmkg-layer[aria-checked=true] i,main #cyclone-layer[aria-checked=true] i {background:var(--ink)}
+main .pin,main .pin.device {background:var(--ink);border:3px solid white;box-shadow:0 0 0 5px #0f293646}
+main .pin.device {border-radius:4px}
+main #scale .strip {position:relative}
+main #scale[data-probe] .strip::after {content:'';position:absolute;left:var(--probe-at);top:-4px;width:2px;height:calc(100% + 8px);background:white;box-shadow:0 0 0 1px var(--ink)}
+#dock .timeline button {border-radius:6px;font-weight:550}
+#dock .timeline #view-trend {display:flex;align-items:center;justify-content:center;gap:5px}
+#dock .timeline #view-trend[aria-pressed=true] {background:var(--paper);color:var(--ink)}
+#dock #ticks [aria-current] {text-decoration:underline;text-underline-offset:3px}
+#dock #ticks {overflow:visible;grid-template-columns:repeat(7,minmax(0,1fr))}
+#dock #ticks span {overflow:visible}
+#dock .forecast-state .temp {font-weight:600;letter-spacing:-.035em}
+#dock :is(.forecast-state,.slot) svg {filter:grayscale(1) brightness(.72)}
+#dock #copy-coords {display:inline-grid;vertical-align:middle;width:26px;height:25px;margin-left:4px;border-radius:4px;color:#405761}
+#copy-fallback {width:100%;color:var(--ink);background:white;border:1px solid var(--line);padding:9px}
+#dock #summary h2 {letter-spacing:-.014em;font-weight:650}
+#dock #summary #copy-coords:hover,#quick-cities button:hover {color:var(--ink);background:var(--soft)}
+#quick-cities {display:flex;min-width:0;align-items:center;overflow:auto;scrollbar-width:thin;gap:6px;flex:1}
+#quick-cities button {border-left:1px solid #0f29362c;padding:6px 12px;font-size:14px;font-weight:550;white-space:nowrap}
+#quick-cities button:focus-visible {outline-offset:-2px}
+#dock.no-location:has(#quick-cities button) #summary p {display:none}
+#dock.no-location #use-device {flex-shrink:0;height:38px;color:var(--ink);border-radius:6px}
+#dock.no-location #view-trend,#dock.mini #view-trend,#dock #trend[hidden],#dock #table[hidden] {display:none}
+#trend {flex:1;min-width:0;height:var(--body);padding:9px 20px;display:flex;flex-direction:column;gap:6px;border-left:1px solid var(--line)}
+.trend-head, .trend-head>div {display:flex;align-items:center;gap:8px}
+.trend-head {justify-content:space-between;font-size:14px}
+.trend-head>div {font-size:13px;font-weight:550}
+.trend-head button {width:32px;height:32px;border-radius:6px;font:24px/1 Arial;color:var(--ink);background:var(--soft)}
+.trend-head button:disabled {opacity:.38;cursor:default}
+.trend-head button:not(:disabled):hover {background:var(--ink);color:white}
+.trend-values {display:flex;flex:1;min-height:0;overflow-x:auto;overscroll-behavior:contain}
+.trend-values button {flex:1 0 56px;display:flex;flex-direction:column;align-items:stretch;gap:3px;font-size:14px;line-height:1.3;padding:4px 1px;border-radius:5px}
+.trend-values button:hover {background:var(--soft)}
+.trend-values button:focus-visible {outline-offset:-2px}
+.trend-values time {font-size:13px}
+.trend-values time::after {content:'.00'}
+.trend-values .plot {position:relative;display:flex;flex:1;min-height:10px;align-items:flex-end;justify-content:center;border-bottom:1px solid #0f293640}
+.trend-values i {width:38%;max-width:52px;background:#506772;border-radius:3px 3px 0 0}
+.trend-values [aria-pressed=true] {background:var(--ink);color:white}
+.trend-values [aria-pressed=true] i {background:white}
+.trend-values [aria-pressed=true] .plot {border-color:#ffffff60}
+.trend-caption {font-size:12px;margin:0;color:#3c5562}
+@container (width < 320px) {
+  #dock #ticks {display:flex;justify-content:space-between}
+  #dock #ticks span:not(:first-child,:last-child,[aria-current]) {display:none}
+}
+@media(max-width:990px) {
+  #dock #view-trend span {display:none}
+  #dock .timeline #view-trend {padding:0}
+  .trend-head,.trend-head>div {font-size:12px;gap:4px}
+  #trend {padding:7px 9px;gap:4px}
+  .trend-values button {font-size:12px;flex-basis:44px}
+  .trend-values time {font-size:11px}
+  .trend-values time::after {content:''}
+}
+@media(min-width:651px) and (max-height:680px) {
+  .trend-caption {display:none}
+}
+@media(max-width:650px) {
+  header .brand {font-size:clamp(13px,3.9vw,17px)}
+  header .brand small {font-size:9px}
+  #dock.no-location #quick-cities {display:none}
+  #dock.no-location:has(#quick-cities button) #summary p {display:block}
+  #dock #summary #copy-coords {width:28px}
+  #dock #trend {width:100%;flex:none;min-height:125px;border-left:0;border-top:1px solid var(--line)}
+  #dock:not([data-mode=full]) .trend-caption {display:none}
+  .trend-values button {flex-basis:44px}
+  .trend-values,.trend-head>div {scrollbar-width:thin}
+  #dock .timeline #extra {padding-inline:5px}
+  #dock .timeline #map-time {white-space:normal}
+  main #scale .numbers>div:last-child {transform:translateX(-65%)}
+  main #scale .numbers>div:first-child {transform:translateX(-20%)}
+  #dock .timeline {align-content:center}
+}
+@media(max-width:460px) {
+  #dock .timeline {height:98px;gap:0 5px;justify-content:space-between;padding-inline:9px}
+  #dock #when {order:-1;flex:1 0 100%;display:flex;align-items:center;justify-content:space-between;height:21px}
+  #dock #map-time,#dock #live-time {font-size:12px;white-space:nowrap}
+  #dock .timeline button {min-width:39px;height:38px}
+  #dock .track {height:36px;margin:0}
+  #dock #time {height:24px}
+  #dock #ticks {font-size:11px;line-height:1.1}
+  #dock #ticks span::before {height:6px}
+  #dock #map-time {order:-1;font-weight:600}
+  #dock .timeline #now {order:1}
+  #dock .timeline .track {order:2}
+}
+@media(max-width:340px) {
+  #dock .timeline {gap:0 2px;padding-inline:5px}
+  #dock .timeline button {min-width:30px;height:34px}
+  #dock #map-time,#dock #live-time {font-size:10px}
+  #dock.no-location:has(#quick-cities button) #summary p {display:none}
+  .trend-head,.trend-head>div {font-size:11px}
+}
+@media(max-width:305px) {
+  main .map-keys #status {font-size:0;width:22px}
+  main .map-keys #status::after {content:'i';font:italic 700 17px/26px Georgia,serif}
+  main #credits {font-size:8px}
+  .trend-head {flex-wrap:wrap}
+  #dock #trend {min-height:145px}
+}
+body .city {font-weight:550;letter-spacing:.004em;text-shadow:0 1px 2px #071c29,0 0 3px #071c29,0 0 5px #071c29}
+body .city span {font-weight:600}
+body .city:hover, body .city:focus-visible {color:white;background:var(--ink);border-radius:5px}
+body #map .tag {font-weight:550}
+body #map .tag b {font-weight:650}
+body #notice button {background:var(--ink);color:white}
+main .map-keys #status,main #scale {font-weight:550}
+#dock #when,#dock .slot .clock, #dock #table .date {font-weight:550}
+#dock #table .degree {font-weight:600}
+#dock .slot:hover:not([aria-pressed=true]) {background:#f0f4f6}
+#dock .slot:hover .clock {text-decoration:underline;text-underline-offset:3px}
+#dock .trend-values [aria-pressed=true]:hover {background:var(--ink)}
+#dock .trend-values button:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
+@media (min-width:341px) and (max-width:650px) and (min-height:690px) {
+  header {height:100px;grid-template-rows:44px 44px;gap:2px 5px;padding:4px 8px 6px}
+  header .about #help,header .about #warnings,header .about #model,header #settings,header .identcloud,header .lookup {height:44px}
+  header .about #help,header .about #warnings,header #settings {width:44px}
+  header .about #warnings {margin:0}
+  header .about #warnings b {right:0;top:-2px}
+  header .about #model {width:92px;padding-inline:5px}
+  header .lookup input {font-size:16px}
+  header .lookup input::placeholder {font-size:12px}
+  header .lookup>i {display:none}
+  header .lookup {padding-inline:9px}
+  main #layer-panel #layers button,main #layer-panel #layer-menu {flex-basis:44px;height:44px;width:44px}
+  main #tools {top:64px;max-height:calc(100% - 111px)}
+  main #tools button {width:44px;height:44px}
+  main .map-keys {top:64px;max-width:calc(100% - 65px)}
+  main .map-keys #status,main #bmkg-layer,main .cyclone-controls button {min-height:44px}
+  main #cyclone-list {min-width:44px}
+  #dock .timeline {height:106px}
+  #dock .timeline button,#dock .timeline #play-speed {height:44px;min-width:44px}
+  #dock #summary #copy-coords {width:44px;height:44px;margin-block:-10px}
+  #dock #summary .source-tools button {min-width:44px;height:44px}
+  #dock:not(.no-location)[data-mode=full] #detail {max-height:max(175px,100dvh - 476px)}
+}
+@container (max-height:355px) and (max-width:650px) {
+  main #tools {grid-template-columns:repeat(2,minmax(0,1fr))}
+  main .map-keys {max-width:calc(100% - 115px)}
+  main #bmkg-layer,main .cyclone-controls button {padding-inline:4px}
+}
+@media(max-height:690px) and (max-width:650px) {
+  #dock:not(.no-location)[data-mode=full] #detail {max-height:max(127px,100dvh - 457px)}
+  #dock:not(.no-location):not(.mini) #detail {max-height:min(37dvh,max(127px,100dvh - 457px))}
+  #dock:not(.no-location) #summary {max-height:clamp(62px,100dvh - 575px,120px)}
+}
+@media(max-width:340px) and (max-height:610px) {
+  #dock:not(.no-location):not(.mini) #detail {max-height:calc(100dvh - 405px)}
+  main .map-keys {max-width:calc(100% - 86px)}
+}
+@media(max-width:650px) {
+  #dock:not(.mini):not(.no-location):not(.dragging) #detail #table {flex:0 1 var(--body);min-height:0}
+  #dock .forecast-location h2 {position:relative;padding-right:36px}
+  #dock .forecast-location #copy-coords {position:absolute;right:0;top:0;margin-left:0}
+  #dock:not(.no-location) #summary p {text-wrap:pretty}
+}
+@media(max-width:650px) and (min-width:341px) {
+  main .map-keys #status {font-size:0;line-height:0;width:44px;min-width:44px;padding:0;flex:none}
+  main .map-keys #status::after {content:'i';font:italic 700 17px/26px Georgia,serif}
+  main .map-keys #bmkg-layer {width:88px;gap:4px;font-size:11px;justify-content:center}
+  main .map-keys #bmkg-layer i,main .map-keys #cyclone-layer i {display:none}
+  main .map-keys :is(#bmkg-layer,#cyclone-layer)[aria-checked=true] {box-shadow:inset 0 -3px var(--ink)}
+  main .map-keys .cyclone-controls button {font-size:11px}
+  main .map-keys #cyclone-list span[aria-hidden] {display:none}
+  main .map-keys {max-width:calc(100% - 66px);gap:4px}
+  main #layer-panel[data-mode=hidden]~.map-keys {left:63px}
+}
+@media(max-width:340px) and (min-height:691px) {
+  #dock:not(.no-location)[data-mode=full] #detail {max-height:calc(100dvh - 455px)}
+}
+@media(max-width:340px) {
+  #dock .timeline button,#dock .timeline #play-speed {min-width:29px;width:29px;padding-inline:0}
+  #dock .timeline #extra {width:39px;padding-inline:1px}
+  #dock #ticks span {line-height:14px}
+  #dock #ticks [aria-current] {text-decoration:none}
+  #dock #when {height:22px}
+}
+@media(min-width:341px) and (max-width:650px) {
+  main .map-keys #cyclone-list {justify-content:center}
+  main .map-keys #cyclone-layer[aria-checked=true],main .map-keys #bmkg-layer[aria-checked=true] {color:white;background:var(--ink)}
+  main .map-keys #bmkg-layer[aria-checked=true] b {color:inherit}
+  main .map-keys #bmkg-layer[aria-checked=true] {width:88px}
+  main .map-keys #bmkg-layer b {font-size:11px}
+  main .map-keys #bmkg-layer:focus-visible,main .map-keys #cyclone-layer:focus-visible {outline:2px solid white;outline-offset:-3px}
+}
+@media(min-width:341px) and (max-width:380px) {
+  header .brand {font-size:12.5px;letter-spacing:-.02em}
+  header .about #model {width:86px}
+  header .lookup {padding-inline:6px}
+  header .lookup input::placeholder {font-size:11px}
+  #dock .timeline {gap:0 3px;padding-inline:5px}
+  #dock .timeline #extra {padding-inline:2px;font-size:11px}
+  main .map-keys .cyclone-controls #cyclone-layer {width:61px;white-space:normal;line-height:1.08}
+  main .map-keys #bmkg-layer, main .map-keys #bmkg-layer[aria-checked=true] {width:67px;white-space:normal;line-height:1.08}
+  main .map-keys #bmkg-layer span {white-space:normal}
+}
+@media(min-width:651px) {
+  #dock .forecast-location h2 {position:relative;padding-right:25px}
+  #dock .forecast-location #copy-coords {position:absolute;right:0;top:0;margin:0}
+}
+@media(min-width:651px) and (min-height:676px) and (max-height:844px) {
+  main #layer-panel #layer-menu,main #layer-panel #layers button {height:clamp(28px,4.05vh,34px)}
+}
+@media(prefers-reduced-motion:reduce) {
+  #notice:not(.failed)::before {animation:none}
+  * {scroll-behavior:auto}
+}

@@ -4,7 +4,7 @@ window.cycloneLayer = (() => {
   const FEED = 'https://raw.githubusercontent.com/baliga-04/website/data-siklon/siklon.json'
   const HOSTS = new Set(['www.metoc.navy.mil', 'tgftp.nws.noaa.gov'])
   const box = $('cyclone-markers'), toggle = $('cyclone-layer'), count = $('cyclone-list')
-  let data = null, pending = true, enabled = false, loading = false, key = '', buttons = []
+  let data = null, pending = true, enabled = window.mapPrefs?.tropical === true, loading = false, key = '', buttons = []
   const now = () => Date.now()/1000
   const fresh = (b) => Number.isFinite(b?.issued) && Number.isFinite(b?.expires) &&
     b.issued <= now() && b.expires > now() && b.expires > b.issued && b.expires-b.issued<=30*3600
@@ -57,6 +57,7 @@ window.cycloneLayer = (() => {
     const systems=enabled?st.systems.filter(s=>s.analysis*1000===times[step]):[]
     const paused=enabled&&!systems.length
     toggle.setAttribute('aria-checked',String(enabled&&!paused))
+    toggle.dataset.feed=st.status
     toggle.classList.toggle('paused',paused)
     toggle.title=paused?'Lihat waktu laporan JTWC':'Pantau tropis pada jam laporan JTWC'
     count.querySelector('b').textContent=st.status==='loading'?'…':st.status==='unavailable'?'?':st.systems.length+(st.status==='partial'?'+?':'')
@@ -229,5 +230,5 @@ window.cycloneLayer = (() => {
   setInterval(()=>{if(!document.hidden) load()},300000)
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){draw();load()}})
   load()
-  return {draw}
+  return {draw, get enabled(){ return enabled }}
 })()

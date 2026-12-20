@@ -1,67 +1,230 @@
+// Angka hujan selalu untuk interval yang berakhir pada jam kolom.
+// Arah meteorologis menyebut asal angin, panah mengikuti gerak udara.
+const panelWind = v => Number.isFinite(v) ? window.mapPrefs?.wind(v) ?? num(v) : '–'
+const panelWindUnit = () => window.mapPrefs?.windUnit() ?? 'km/jam'
+function windFrom(row) {
+  const d = row?.[4]
+  return row?.[3] > 0 && Number.isFinite(d) ? dirText(d) : ''
+}
+function windArrow(row) {
+  return windFrom(row)
+    ? '<svg aria-hidden="true" viewBox="0 0 16 16" style="transform:rotate(' + row[4] +
+      'deg)"><path d="M8 1v13m-5-5 5 5 5-5" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    : ''
+}
+function rainPeriod(t, hours = interval()) {
+  const start = t - hours * H
+  return (mid(start) === mid(t) ? clock(start) : day(start) + ' ' + clock(start)) +
+    '–' + clock(t) + ' ' + zone()
+}
+function rateText(mm) {
+  // Bandingkan total agar 0,3 mm / 3 jam tepat di ambang 0,1 mm/jam.
+  if (mm > 0 && mm < interval() / 10) return '<0,1'
+  return num(mm / interval())
+}
+function rainNote(row, t) {
+  const mm = row?.[1]
+  if (!Number.isFinite(mm)) return 'Akumulasi belum tersedia'
+  const snow = [71,73,75,77,85,86].includes(row[5])
+  const label = snow ? 'Presipitasi' : rainClass(mm)
+  return label + ' · ' + amountText(mm) + ' mm selama ' + rainPeriod(t) +
+    ' · Rerata ' + rateText(mm) + ' mm/jam'
+}
+function forecastGlyph(row, t) {
+  return glyph(weatherCode(row), shift(t).getUTCHours(), esc(describe(row)))
+}
 function table() {
-  const perDay = 24 / interval()
-  $('table').style.setProperty('--periods', perDay)
-  $('table').setAttribute('aria-label', 'Cuaca setiap ' + interval() + ' jam, geser untuk jam berikutnya')
-  let out = ''
+  const perDay = 24 / interval(), el = $('table'), keys = $('keys')
+  el.style.setProperty('--periods', perDay)
+  el.setAttribute('aria-label', 'Prakiraan tiap ' + interval() + ' jam. Geser untuk melihat waktu lain.')
+  const maxRain = Math.max(1, ...rows.map(v => Number.isFinite(v?.[1]) ? v[1] : 0))
+  const labels = [
+    ['Jam', zone()], ['Cuaca', '', 'symbol'], ['Suhu', '°C'], ['Hujan', 'mm/' + interval() + ' jam'],
+    ['Angin', panelWindUnit()], ['RH', '%'], ['Awan', '%'], ['Tekanan', 'hPa'], ['Radiasi', 'W/m²'],
+    ['CAPE', 'J/kg'], ['|CIN|', 'J/kg']
+  ]
+  const fields = [6,7,8,9,10].filter(j => rows.some(v => Number.isFinite(v?.[j])))
+  keys.innerHTML = labels.map(([name, unit, cls = ''], i) =>
+    i >= 6 && !fields.includes(i) ? '' :
+      '<div class="' + (i >= 6 ? 'supplementary' : cls) + '">' + name + '<span>' + unit + '</span></div>'
+  ).join('')
+  let out = '', ticks = ''
   for (let i = 0; i < times.length; i++) {
-    const at = times[i],
-      v = rows[i]
-    if (!(i % perDay))
-      out += '<div class="day"><div class="date"><span>' + day(at) + '</span></div><div class="slots">'
-    const [t, r, q, s, d, c] = v || []
-    const state = describe(v)
-    out +=
-      '<button class="slot" data-t="' +
-      i +
-      '" aria-label="' +
-      stamp(at) +
-      ', ' +
-      state +
-      (worldMode() && v ? ', grid '+resolutionText(v.resolution) : '') +
-      ', suhu ' +
-      num(t) +
-      ', hujan ' +
-      num(r) +
-      ' mm"><div class="clock">' +
-      clock(at) +
-      '</div><div class="symbol" title="' +
-      state +
-      '">' +
-      glyph(c, shift(at).getUTCHours(), state) +
-      '</div><div class="degree">' +
-      (Number.isFinite(t) ? num(t) + '°' : '–') +
-      '</div><div class="rain" style="--bar:' +
-      Math.min(100, (r || 0) * 10) +
-      '%">' +
-      num(r) +
-      '</div><div>' +
-      num(s) +
-      '</div><div>' +
-      num(q) +
-      '</div></button>'
+    const at = times[i], v = rows[i]
+    if (!(i % perDay)) {
+      const today = mid(at) === mid(Date.now())
+      ticks += '<span' + (today ? ' aria-current="date"' : '') + ' title="' + day(at) + '">' +
+        (today ? 'Hari ini' : day(at).split(',')[0] + ' ' + shift(at).getUTCDate()) + '</span>'
+      out += '<div class="day"><div class="date"><span>' + day(at) +
+        (today ? ' · Hari ini' : '') + '</span></div><div class="slots">'
+    }
+    const [temp, rain, humidity, speed, direction] = v || []
+    const state = describe(v), note = rainNote(v, at), from = windFrom(v)
+    const windText = panelWind(speed) + ' ' + panelWindUnit() + (from ? ' dari ' + from + ' (' + num(direction) + '°)' : '')
+    const label = [stamp(at), state, 'Suhu ' + num(temp) + ' °C', note, 'Angin ' + windText,
+      'RH ' + num(humidity) + '%', ...(worldMode() && v ? ['Grid ' + resolutionText(v.resolution)] : []),
+      ...fields.map(j => labels[j][0] + ' ' + num(v?.[j]) + ' ' + labels[j][1])]
+    const bar = Number.isFinite(rain) ? 100 * rain / maxRain : 0
+    out += '<button class="slot" data-t="' + i + '" tabindex="-1" aria-pressed="false" aria-label="' + esc(label.join(', ')) + '">' +
+      '<div class="clock">' + clock(at) + '</div><div class="symbol" title="' + esc(state) + '">' +
+      forecastGlyph(v, at) + '</div><div class="degree">' + num(temp) + '</div>' +
+      '<div class="rain" title="' + esc(note) + '" style="--bar:' + bar + '%">' + esc(amountText(rain)) + '</div>' +
+      '<div class="forecast-wind" title="' + esc(windText) + '">' + windArrow(v) + panelWind(speed) + '</div>' +
+      '<div>' + num(humidity) + '</div>' +
+      fields.map(j => '<div class="supplementary">' + num(v?.[j]) + '</div>').join('') + '</button>'
     if (i % perDay === perDay - 1) out += '</div></div>'
   }
-  $('table').innerHTML = out
-  $('keys').innerHTML =
-    '<div>Jam<span>' +
-    zone() +
-    '</span></div><div class="symbol">Cuaca</div><div>Suhu<span>°C</span></div><div>Hujan<span>mm/' +
-    interval() +
-    ' j</span></div><div>Angin<span>km/jam</span></div><div title="Kelembapan relatif">RH<span>%</span></div>'
-  $('ticks').innerHTML =
-    '<span>' + day(times[0]) + '</span><span>Hari ini</span><span>' + day(times.at(-1)) + '</span>'
+  const focused = document.activeElement?.closest('.slot')?.dataset.t
+  el.innerHTML = out
+  el.prepend(keys)
+  if (focused != null) el.querySelector('[data-t="' + focused + '"]')?.focus({preventScroll:true})
+  $('ticks').innerHTML = ticks
   $('time').max = times.length - 1
+  markCurrentTime()
 }
 function reveal() {
-  const row = $('table'),
-    a = row.querySelector('[aria-pressed=true]')
-  if (!a || !row.clientWidth) return
-  const box = row.getBoundingClientRect(),
-    pos = a.getBoundingClientRect()
-  if (pos.left < box.left || pos.right > box.right) {
-    const group = a.closest('.day').getBoundingClientRect()
-    if (group.width <= row.clientWidth) row.scrollLeft += group.left - box.left
-    else row.scrollLeft += pos.left - box.left - row.clientWidth * 0.33
+  const el = $('table'), a = el.querySelector('.slot[aria-pressed=true]')
+  if (!a || !el.clientWidth) return
+  const left = $('keys').getBoundingClientRect().right
+  const box = a.getBoundingClientRect(), width = el.clientWidth - $('keys').offsetWidth
+  if (box.left >= left - 1 && box.right <= left + width + 1) return
+  const group = a.closest('.day').getBoundingClientRect()
+  const lead = Math.floor(width / box.width / 3) * box.width
+  const delta = group.width <= width ? group.left - left : box.left - left - lead
+  const smooth = !playing && !$('time').matches(':active') && !matchMedia('(prefers-reduced-motion: reduce)').matches
+  el.scrollBy({left:delta, behavior:smooth ? 'smooth' : 'instant'})
+}
+function updateSummary(v, t) {
+  const root = $('summary')
+  if (selected.empty) {
+    if (!$('use-device')) {
+      root.innerHTML = '<div><h2>Pilih lokasi</h2><p>Ketuk peta atau cari wilayah untuk melihat prakiraan.</p></div>' +
+        '<nav id="quick-cities" aria-label="Pilih kota"></nav>' +
+        '<button class="action" id="use-device">' + icon('center') + 'Lokasi saya</button>'
+      $('use-device').onclick = () => $('center').click()
+    }
+    window.explore?.cityShortcuts()
+    return
+  }
+  const [temp, rain, humidity, speed] = v || []
+  const place = selected.path || ''
+  const region = [selected.city, selected.province].filter(x => x && !place.includes(x) && x !== selected.name)
+  const path = [...new Set([...region, place].filter(Boolean))].join(' · ')
+  const manual = !worldMode() && selected.manual, uncertain = !worldMode() && selected.uncertain
+  const z = zone() + (uncertain ? ' ?' : manual ? ' •' : '')
+  const updated = preferPoint ? point?.at : grid ? (worldMode() ? grid.meta.built : indexData?.built) * 1000 : null
+  const text = Number.isFinite(updated) ? (preferPoint ? 'Diambil ' : 'Diperbarui ') +
+    (mid(updated) === mid(Date.now()) ? '' : shift(updated).getUTCDate() + '/' + (shift(updated).getUTCMonth()+1) + ' ') +
+    clock(updated) + ' ' + zone() : 'Pembaruan belum tersedia'
+  const from = windFrom(v), state = describe(v)
+  const focused = root.contains(document.activeElement) ? document.activeElement.id : null
+  root.innerHTML =
+    '<div class="forecast-location"><div><h2>' + esc(selected.name) +
+      '<button id="copy-coords" aria-label="Salin koordinat" title="Salin lintang, bujur · ' +
+      selected.lat.toFixed(5)+', '+selected.lon.toFixed(5)+'"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h2"/></svg></button></h2><p>' + esc(path) + '</p></div>' +
+      '<div class="source-tools"><button id="source" title="Pilih sumber angka" aria-label="Pilih sumber angka, ' +
+      esc(sourceName()) + '">' + esc(sourceName()) + ' ▾</button>' +
+      (selected.custom && !worldMode() ? '<button id="changeZone" aria-label="Atur zona waktu">' + z + ' ▾</button>' : '') +
+      '</div></div>' +
+    '<div class="forecast-state"><div class="temp">' + (weatherCode(v) == null ? '' : forecastGlyph(v, t)) +
+      (Number.isFinite(temp) ? num(temp) + '°C' : '–') +
+      '</div><strong>' + esc(state) + '</strong></div>' +
+    '<div class="forecast-measures">' +
+      '<span title="' + esc(rainNote(v,t)) + '">' + icon('rain') + esc(amountText(rain)) + ' mm/' + interval() + ' jam</span>' +
+      '<span title="Kelembapan relatif">' + icon('rh') + num(humidity) + '%</span>' +
+      '<span title="Arah asal angin">' + icon('wind') + panelWind(speed) + ' ' + panelWindUnit() +
+      (from ? ' dari ' + from : '') + '</span></div>' +
+    '<small>' + MODELS[model] + ' · ' + text + '</small>' +
+    '<div class="supplementary forecast-note">' +
+      (Number.isFinite(rain) ? 'Akumulasi ' + clock(t - interval() * H) + '–' + clock(t) + ' ' + zone() +
+        ' · Rerata ' + esc(rateText(rain)) + ' mm/jam' : 'Akumulasi belum tersedia') +
+    '</div>'
+  $('source').onclick = () => openDialog(sourcePanel)
+  if ($('changeZone')) $('changeZone').onclick = () => openDialog(zonePanel)
+  if (focused) $(focused)?.focus({preventScroll:true})
+}
+function markCurrentTime() {
+  if (!times.length) return
+  const now = Date.now()
+  const percent = 100 * (now - times[0]) / (times.at(-1) - times[0])
+  $('time-now').hidden = percent < 0 || percent > 100
+  $('time-now').style.left = percent + '%'
+  $('time-now').title = 'Kini · ' + stamp(now)
+}
+function setForecastSpeed(value) {
+  const speed = [0.5,1,2].includes(Number(value)) ? Number(value) : 1
+  $('dock').dataset.speed = speed
+  $('play-speed').textContent = num(speed) + '×'
+  $('play-speed').title = 'Kecepatan animasi ' + num(speed) + '×. Ketuk untuk mengubah.'
+  $('play-speed').setAttribute('aria-label', $('play-speed').title)
+  if (playing) play(true)
+  $('dock').dispatchEvent(new Event('forecastchange'))
+}
+function setForecastMode(value) {
+  const mode = ['mini','compact','full'].includes(value) ? value : 'compact'
+  const dock = $('dock'), closed = mode === 'mini', full = mode === 'full'
+  dock.dataset.mode = mode
+  dock.classList.toggle('mini', closed)
+  $('collapse').setAttribute('aria-expanded', !closed)
+  $('collapse').title = closed ? 'Tampilkan prakiraan' : 'Tutup panel prakiraan'
+  $('forecast-size').title = full ? 'Ringkas prakiraan' : 'Perbesar prakiraan'
+  $('forecast-size').innerHTML = icon(full ? 'minus' : 'plus')
+  $('forecast-grip').title = 'Geser untuk mengatur tinggi panel prakiraan'
+  for (const id of ['collapse','forecast-size','forecast-grip']) {
+    $(id).setAttribute('aria-label', $(id).title)
+    $(id).setAttribute('aria-controls','detail')
+  }
+  if (!closed) requestAnimationFrame(reveal)
+  dock.dispatchEvent(new Event('forecastchange'))
+}
+function setupForecast() {
+  const dock = $('dock'), slider = $('time')
+  $('play').insertAdjacentHTML('afterend', '<button id="play-speed"></button>')
+  $('collapse').insertAdjacentHTML('beforebegin', '<button id="forecast-size"></button>')
+  dock.insertAdjacentHTML('afterbegin', '<button id="forecast-grip"></button>')
+  slider.insertAdjacentHTML('afterend',
+    '<div class="time-rail" aria-hidden="true"><i id="time-now"></i></div><span id="time-tip" hidden></span>')
+  setForecastSpeed(1)
+  setForecastMode('compact')
+  $('play-speed').onclick = () => setForecastSpeed(({1:2,2:0.5,0.5:1})[dock.dataset.speed])
+  $('forecast-size').onclick = () => setForecastMode(dock.dataset.mode === 'full' ? 'compact' : 'full')
+  $('collapse').onclick = () => setForecastMode(dock.dataset.mode === 'mini' ? 'compact' : 'mini')
+  slider.onpointerdown = () => { $('time-tip').hidden = false }
+  slider.onpointerup = slider.onpointercancel = slider.onblur = () => { $('time-tip').hidden = true }
+  // Selama drag hanya panel yang mengikuti jari. Peta menyesuaikan sekali saat dilepas.
+  const grip = $('forecast-grip')
+  let start, moved = false
+  grip.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0) return
+    start = {y:e.clientY, height:$('detail').offsetHeight, total:dock.offsetHeight}
+    moved = false
+    grip.setPointerCapture(e.pointerId)
+  }
+  grip.onpointermove = e => {
+    if (!start || !grip.hasPointerCapture(e.pointerId)) return
+    const dy = start.y - e.clientY
+    if (!moved && Math.abs(dy) < 5) return
+    moved = true
+    dock.style.height = start.total + 'px'
+    dock.style.setProperty('--drag-height', clamp(start.height + dy, 0, innerHeight * 0.55) + 'px')
+    dock.classList.add('dragging')
+  }
+  grip.onlostpointercapture = grip.onpointercancel = grip.onpointerup = e => {
+    if (!start) return
+    const dy = start.y - e.clientY
+    start = null
+    dock.classList.remove('dragging')
+    dock.style.removeProperty('--drag-height')
+    dock.style.removeProperty('height')
+    if (!moved || e.type !== 'pointerup' || Math.abs(dy) < 22) return
+    const modes = selected.empty ? ['mini','compact'] : ['mini','compact','full']
+    const next = modes.indexOf(dock.dataset.mode) + Math.sign(dy) * (Math.abs(dy) > 175 ? 2 : 1)
+    setForecastMode(modes[clamp(next, 0, modes.length - 1)])
+  }
+  grip.onclick = e => {
+    if (e.detail && moved) return
+    if (dock.classList.contains('mini') || selected.empty) $('collapse').click()
+    else $('forecast-size').click()
   }
 }
 let preferPoint = false
@@ -74,46 +237,58 @@ function refreshRows() {
   const active = $('modal').open && $('tabs')?.querySelector('[aria-pressed=true]')?.dataset.tab
   if (active === 'graph' || active === 'compare') details(active)
 }
+function gridCycle(meta, t) {
+  if (!meta || !Number.isFinite(t)) return null
+  const frame = (t / 1000 - meta.first) / (3600 * meta.step)
+  if (!Number.isInteger(frame) || frame < 0 || frame >= meta.count) return null
+  return worldMode() && !meta.codec
+    ? meta.days?.[Math.floor(frame / 8)]?.cycles?.[frame % 8]
+    : meta.cycles?.[frame]
+}
+const cycleLabel = seconds => new Date(seconds * 1000).toISOString().slice(5, 13)
+  .replace(/(\d+)-(\d+)T(\d+)/, '$2/$1 $3Z')
+function readingGuide() {
+  const t = times[step]
+  const run = gridCycle(grid?.meta, t)
+  const selectedGrid = Number.isFinite(run)
+    ? '<p><b>Grid ' + MODELS[model] + ' · Siklus ' + cycleLabel(run) + ' (UTC)</b><br>' +
+      'Berlaku ' + stamp(t) + '. Hujan dihitung sejak ' + stamp(t - interval() * H) + '.</p>'
+    : ''
+  return selectedGrid + '<p>Untuk membandingkan dengan Windy, samakan koordinat, model, waktu rujukan (Z), jam prakiraan, satuan dan durasi hujan. ' +
+    'Resolusi grid dan cara menghitung nilai di antara titik grid dapat berbeda. Tabel Bandingkan memakai total 6 jam.</p>' +
+    (preferPoint ? '<p>API titik tidak mencantumkan siklus. Waktu pengambilan API menunjukkan kapan data diunduh.</p>' : '')
+}
 function show(s) {
   step = s
-  const t = times[step],
-    v = rows[step],
-    c = v?.[5]
-  const z = zone() + (!worldMode() && selected.uncertain ? ' ?' : !worldMode() && selected.manual ? ' •' : '')
-  if(selected.empty){
-    $('summary').innerHTML='<div><h2>Pilih lokasi</h2><p>Ketuk peta atau cari wilayah untuk melihat prakiraan.</p></div><button class="action" id="use-device">' + icon('center') + 'Lokasi saya</button>'
-    $('use-device').onclick=()=>$('center').click()
-  }else{
-  $('summary').innerHTML =
-    '<div><h2>' + esc(selected.name) + '</h2><p>' + esc(selected.path) + '</p>' +
-    '<div class="source-tools"><button id="source" title="Pilih sumber angka" aria-label="Pilih sumber angka, ' +
-    sourceName() + '">' + sourceName() + ' ▾</button>' +
-    (selected.custom && !worldMode() ? '<button id="changeZone" aria-label="Atur zona waktu">' + z + ' ▾</button>' : '') +
-    '</div></div><div class="temp">' +
-    (c == null ? '' : glyph(c, shift(t).getUTCHours(), describe(v))) +
-    (Number.isFinite(v?.[0]) ? num(v[0]) + '°C' : '–') +
-    '</div><strong>' + describe(v) + '</strong><small>' +
-    MODELS[model] + ' · ' + zone() + (!worldMode() && selected.uncertain ? ' sementara' : !worldMode() && selected.manual ? ' manual' : '') + '</small>'
-  $('source').onclick = () => openDialog(sourcePanel)
-  if ($('changeZone')) $('changeZone').onclick = () => openDialog(zonePanel)
-  }
+  const t = times[step]
+  updateSummary(rows[step], t)
   const now = Date.now()
   const state =
     following ? 'Waktu terdekat' : t < now ? 'Riwayat model' : 'Prakiraan'
-  $('map-time').textContent = 'Peta · ' + stamp(t) + (!worldMode() && selected.uncertain ? ' ?' : '')
+  $('map-time').textContent = stamp(t) + (!worldMode() && selected.uncertain ? ' ?' : '')
   $('when').title = state + ' · ' + new Date(t).toISOString().slice(0,16).replace('T',' ') + ' UTC'
   $('now').setAttribute('aria-pressed',String(following))
   $('time').value = step
   $('time').setAttribute('aria-valuetext', stamp(t))
   const pc = (100 * step) / (times.length - 1)
-  $('time').style.background = 'linear-gradient(90deg,#ffbf45 ' + pc + '%,#6e859a 0)'
-  document.querySelectorAll('.slot').forEach((el, i) => el.setAttribute('aria-pressed', step === i))
+  $('time-tip').textContent = stamp(t)
+  $('time-tip').style.setProperty('--pos', pc + '%')
+  $('time').style.setProperty('--pos', pc + '%')
+  const previous = $('table').querySelector('.slot[aria-pressed=true]')
+  const current = $('table').querySelector('[data-t="' + step + '"]')
+  if (previous && current !== previous) {
+    previous.setAttribute('aria-pressed','false')
+    previous.tabIndex = -1
+  }
+  if (current) {
+    current.setAttribute('aria-pressed','true')
+    current.tabIndex = 0
+  }
   reveal()
   if(worldMode())requestWorldDay(t)
   field()
+  window.explore?.drawTrend()
   paint()
-  // Model GFS tunggal; cakupan dan ketelitian dijelaskan di status peta,
-  // bukan sebagai pilihan model terpisah.
   $('model').title=worldMode()?MODELS.world+' · grid otomatis: '+weatherResolutionLabel():
     model==='gfs'?'GFS · '+(lastMap?'grid '+resolutionText(dataShape(grid).res):'grid regional dimuat'):'Model peta '+MODELS[model]
   const meta = grid?.meta
@@ -126,32 +301,40 @@ function show(s) {
       ? (stale ? 'Siklus lama · ' : extended ? 'Lintas siklus · ' : '') + MODELS[model] + ' · ' + (worldMode()?weatherResolutionLabel()+' · ':(multi||model==='gfs')?resolutionText(dataShape(grid).res)+' Indonesia · ':'') + interval() + ' jam'
       : worldMode() ? MODELS.world+' · global · grid belum tersedia' : 'Peta dasar saja')
   $('credits').textContent = worldMode() ? (lastMap ? MODELS.world+' via Open-Meteo · ' : '') + 'Natural Earth' : (lastMap ? MODELS[model] + ' via Open-Meteo · ' : '') + '© Mapzen'
-  const frame=(t/1000-meta?.first)/(3600*meta?.step)
-  const frameRun=Number.isInteger(frame)&&frame>=0&&frame<meta?.count
-    ? (worldMode()&&!meta.codec?meta.days[Math.floor(frame/8)]?.cycles[frame%8]:meta.cycles?.[frame])
-    : null
+  const frameRun = gridCycle(meta, t)
   const domain=meta?.domains?.[layers[layer][6]]||(layer===0?meta?.domains?.wind_u_component_10m:null)
-  $('status').title = meta ? 'Siklus terbaru '+stamp(meta.run*1000)+(frameRun!=null?' · Siklus frame '+stamp(frameRun*1000):'')+(domain?' · '+domain:'') : 'Grid belum tersedia'
+  $('status').title = meta ? 'Siklus terbaru '+stamp(meta.run*1000)+(frameRun!=null?' · Siklus waktu terpilih '+stamp(frameRun*1000):'')+(domain?' · '+domain:'') : 'Grid belum tersedia'
 }
 function play(run) {
   clearInterval(playing)
   if (run) { following = false; $('now').setAttribute('aria-pressed','false'); window.cycloneLayer?.draw() }
-  playing = run ? setInterval(() => show((step + 1) % times.length), 1550) : null
+  playing = run ? setInterval(() => show((step + 1) % times.length), 1550 / Number($('dock').dataset.speed)) : null
   $('play').innerHTML =
     '<svg width="19" height="19" viewBox="0 0 20 20"><path fill="currentColor" d="' +
     (run ? 'M4 3h4v14H4zM12 3h4v14h-4z' : 'M5 2l13 8-13 8Z') +
     '"/></svg>'
-  $('play').setAttribute('aria-label', run ? 'Jeda' : 'Putar waktu')
+  $('play').title = run ? 'Jeda' : 'Putar waktu'
+  $('play').setAttribute('aria-label', $('play').title)
 }
 function go(i, follow = false) {
   following = follow
   play(false)
   show(i)
 }
+const rainHelp = () =>
+  '<h3>Membaca curah hujan</h3>' +
+  '<p>Setiap angka hujan adalah total presipitasi selama ' + interval() + ' jam hingga waktu kolom. ' +
+  'Angka ini tidak menyatakan peluang hujan atau kondisi saat ini. Batang membandingkan total antarkolom. ' +
+  'Panah angin menunjukkan arah gerak udara. Huruf di ringkasan menyebut asalnya.</p>' +
+  '<p>Kategori memakai rerata per jam. Hujan singkat bisa lebih deras. ' +
+  'Nol berarti tidak hujan, jejak berarti di atas nol dan di bawah 0,1 mm/jam. ' +
+  'Hujan ringan mulai 0,1, sedang mulai 5, lebat mulai 10 dan sangat lebat di atas 20 mm/jam. ' +
+  'Ambang mengacu pada <a href="https://stamet-kotim.bmkg.go.id/wp-content/uploads/2025/01/Buletin-Januari-2025.pdf#page=5" ' +
+  'target="_blank" rel="noopener">Buletin BMKG Kotim</a>. Petir hanya tampil jika ada kode cuaca pendukung dari API.</p>'
 function sourcePanel() {
   const body = $('dialog-body')
   if(worldMode()){
-    body.innerHTML='<h2>'+MODELS.world+' global</h2><p>Open-Meteo · '+interval()+' jam · '+zone()+'. Pratinjau 1°, tile 0,25° saat diperbesar. Grid Indonesia mengikuti model. Pilih ID untuk data desa.</p><button class="action" id="loadAllWorldDays">Muat overview semua hari</button>'
+    body.innerHTML='<h2>'+MODELS.world+' global</h2><p>Open-Meteo · '+interval()+' jam · '+zone()+'. Pratinjau 1°, tile 0,25° saat diperbesar. Grid Indonesia mengikuti model. Pilih ID untuk data desa.</p><button class="action" id="loadAllWorldDays">Muat semua hari</button>' + rainHelp()
     $('loadAllWorldDays').onclick=()=>{ $('modal').close();for(const t of utcDaySamples())requestWorldDay(t) }
     return
   }
@@ -159,7 +342,7 @@ function sourcePanel() {
     '<div class="zone-actions"><button class="action" id="useGrid" aria-pressed="' + !preferPoint +
     '">Grid peta</button><button class="action" id="useApi" aria-pressed="' + preferPoint +
     '">API titik</button></div><p>Grid GFS regional memakai interpolasi bilinear pada grid 0,13°, IFS '+(multi?'0,10°':'0,25°')+', AIFS 0,25°. MSLP, CAPE dan CIN GFS tetap bersumber 0,25°. Panel Bandingkan mengunduh grid model lain saat dibuka.</p>' +
-    '<p>API titik dan ERA5 mengirim koordinat ke Open-Meteo. Untuk Lokasi saya, koordinat dibulatkan menjadi dua desimal. Nilainya bisa berbeda dari grid. Warna peta, kursor dan label kota selalu memakai grid. Pin menandai sumbernya. BMKG dan ERA5 ditampilkan terpisah.</p>'
+    '<p>API titik dan ERA5 mengirim koordinat ke Open-Meteo. Untuk Lokasi saya, koordinat dibulatkan menjadi dua desimal. API memilih sel untuk lokasi tersebut. IFS pada API memakai grid 0,25°. Warna peta, kursor dan label kota selalu memakai grid peta. Pin menandai sumbernya. BMKG dan ERA5 ditampilkan terpisah.</p>' + readingGuide() + rainHelp()
   function select(useApi) {
     preferPoint = useApi
     $('modal').close()
@@ -171,7 +354,7 @@ function sourcePanel() {
 function info() {
   const meta = grid?.meta
   if(worldMode()){
-    $('dialog-body').innerHTML='<h2>'+MODELS.world+' global</h2><p>Data model Open-Meteo · '+interval()+' jam · '+zone()+'. Riwayat berasal dari prakiraan terdahulu. Grid dunia 0,25° dengan pratinjau 1°. Kini memilih waktu model terdekat, yang bisa lebih awal atau lebih akhir dari jam perangkat. Data ini adalah estimasi model. Peta global mengikuti zona perangkat Indonesia atau UTC di luar Indonesia. BMKG hanya mencakup Indonesia.</p><p>Batas negara Natural Earth. '+(meta?'Siklus '+stamp(meta.run*1000):'Grid belum tersedia')+'</p><button class="action" id="reload">Muat ulang data</button>'
+    $('dialog-body').innerHTML='<h2>'+MODELS.world+' global</h2><p>Data model Open-Meteo · '+interval()+' jam · '+zone()+'. Riwayat berasal dari prakiraan terdahulu. Grid dunia 0,25° dengan pratinjau 1°. Kini memilih waktu model terdekat, yang bisa lebih awal atau lebih akhir dari jam perangkat. Data ini adalah estimasi model. Peta global mengikuti zona perangkat Indonesia atau UTC di luar Indonesia. BMKG hanya mencakup Indonesia.</p><p>Batas negara Natural Earth. '+(meta?'Siklus '+stamp(meta.run*1000):'Grid belum tersedia')+'</p>' + rainHelp() + '<button class="action" id="reload">Muat ulang data</button>'
     $('reload').onclick=()=>{$('modal').close();update()}
     return
   }
@@ -185,11 +368,11 @@ function info() {
         ? ' Mulai ' + stamp(meta.cycleEnd * 1000) +
           ', peta dapat memakai prakiraan dari siklus sebelumnya untuk model yang sama. Label Lintas siklus menandai rentang ini.'
         : '')
-    : 'Grid belum tersedia. Saat uji lokal, grid akan terbaca setelah versi ini terbit di GitHub Pages. Jika sudah terbit, periksa koneksi dan coba lagi.'
+    : 'Grid belum tersedia. Periksa koneksi lalu coba muat ulang data.'
   $('dialog-body').innerHTML =
-    '<h2>Peta Cuaca Indonesia</h2><p>' +
+    '<h2>Peta Cuaca Indonesia</h2>' + readingGuide() + '<p>' +
     text +
-    '</p><p>Tombol bidik meminta lokasi perangkat satu kali. Pin biru menunjukkan posisi perkiraan. Tombol ID menampilkan Indonesia. Prakiraan BMKG membutuhkan pilihan desa atau kelurahan.</p><p>Rentang tiga hari terakhir, hari ini dan tiga hari berikutnya memakai zona lokasi terpilih. Riwayat berasal dari arsip keluaran model. Estimasi kini memakai jam model terdekat, bukan observasi langsung.</p><p>Setiap kolom menunjukkan waktu akhir interval. GFS dan IFS memakai langkah 3 jam, AIFS 6 jam. Hujan adalah jumlah selama interval sebelum jam yang dipilih. Suhu dan RH di 2 m, angin di 10 m. Garis bergerak mengikuti arah angin. Tutupan awan AIFS ditaksir dari tiga lapisan.</p><p>Warna dan angka kota diambil dari grid GFS 0,13° (MSLP, CAPE, CIN berasal dari 0,25°), IFS '+(multi?'0,10°':'0,25°')+', AIFS 0,25°. GFS: radiasi rata-rata tiga jam. Kursor, pin dan angka kota memakai interpolasi bilinear. Tombol sumber di ringkasan mengatur semua panel model. Ikon grid meringkas akumulasi hujan dan tutupan awan pada akhir interval. Ikon API mengikuti kode cuaca sumber. Zona titik bebas mengikuti poligon provinsi. Tanda ? berarti zona sementara dan • berarti pilihan manual. Peta menampilkan besar hambatan |CIN|. Sel kosong pada CAPE atau radiasi dapat menandakan nilai negatif yang ditolak. Radiasi adalah fluks rata-rata dari sumber, bukan akumulasi energi. Memperbesar peta tidak menambah resolusi data.</p><p>NOAA GFS dan ECMWF IFS / AIFS melalui <a href="https://open-meteo.com/" rel="noopener" target="_blank">Open-Meteo</a> (CC BY 4.0, diolah), <a href="https://data.bmkg.go.id/prakiraan-cuaca/" target="_blank" rel="noopener">BMKG</a> untuk desa, Copernicus ERA5 untuk arsip. Relief <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen via AWS</a>. <a href="data/LISENSI-WILAYAH.txt">Lisensi wilayah</a>.</p><button class="action" id="reload">Muat ulang data</button>'
+    '</p>' + rainHelp() + '<p>Tombol bidik meminta lokasi perangkat satu kali. Pin biru menunjukkan posisi perkiraan. Tombol ID menampilkan Indonesia. Prakiraan BMKG membutuhkan pilihan desa atau kelurahan.</p><p>Rentang tiga hari terakhir, hari ini dan tiga hari berikutnya memakai zona lokasi terpilih. Riwayat berasal dari arsip keluaran model. Estimasi kini memakai jam model terdekat, bukan observasi langsung.</p><p>Setiap kolom menunjukkan waktu akhir interval. GFS dan IFS memakai langkah 3 jam, AIFS 6 jam. Hujan adalah jumlah selama interval sebelum jam yang dipilih. Suhu dan RH di 2 m, angin di 10 m. Garis bergerak mengikuti arah angin. Tutupan awan AIFS ditaksir dari tiga lapisan.</p><p>Warna dan angka kota diambil dari grid GFS 0,13° (MSLP, CAPE, CIN berasal dari 0,25°), IFS '+(multi?'0,10°':'0,25°')+', AIFS 0,25°. Radiasi GFS dirata-ratakan selama tiga jam. Kursor, pin dan angka kota memakai interpolasi bilinear. Tombol sumber di ringkasan mengatur semua panel model. Ikon mengikuti rerata hujan interval dan kondisi langit pada akhir interval. Ikon matahari dan bulan memakai perkiraan siang 06.00–18.00 menurut jam panel. Zona titik bebas mengikuti poligon provinsi. Tanda ? berarti zona sementara dan • berarti pilihan manual. Peta menampilkan besar hambatan |CIN|. Sel kosong pada CAPE atau radiasi dapat menandakan nilai negatif yang ditolak. Radiasi adalah fluks rata-rata dari sumber, bukan akumulasi energi. Memperbesar peta tidak menambah resolusi data.</p><p>NOAA GFS dan ECMWF IFS / AIFS melalui <a href="https://open-meteo.com/" rel="noopener" target="_blank">Open-Meteo</a> (CC BY 4.0, diolah), <a href="https://data.bmkg.go.id/prakiraan-cuaca/" target="_blank" rel="noopener">BMKG</a> untuk desa, Copernicus ERA5 untuk arsip. Relief <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen via AWS</a>. <a href="data/LISENSI-WILAYAH.txt">Lisensi wilayah</a>.</p><button class="action" id="reload">Muat ulang data</button>'
   const toggle = document.createElement('button')
   toggle.className = 'action'
   toggle.textContent = 'Sumber angka · ' + sourceName()
@@ -220,7 +403,7 @@ function chart() {
   for (const [label, j, color] of [
     ['Suhu (°C)', 0, '#e69629'],
     ['Hujan (mm/' + interval() + ' jam)', 1, '#0879c9'],
-    ['Angin (km/jam)', 3, '#0c9d9c'],
+    ['Angin (' + panelWindUnit() + ')', 3, '#0c9d9c'],
   ]) {
     const vals = rows.slice(first, first + 12).map((v) => v?.[j])
     const valid = vals.filter(Number.isFinite)
@@ -246,7 +429,7 @@ function chart() {
             '" class="' +
             (first + i === step ? 'picked' : '') +
             '">' +
-            num(v) +
+            (j === 1 ? esc(amountText(v)) : j === 3 ? panelWind(v) : num(v)) +
             '<i style="height:' +
             height +
             'px;background:' +
@@ -273,20 +456,31 @@ async function compareModels(result, id, p, t) {
   const render = () => {
     const records = keys.map(k => {
       const row = data[k]
+      const meta = preferPoint ? null : info?.models[k]
+      const frame = meta && (t / 1000 - meta.first) / (meta.step * 3600)
+      const run = meta?.cycles?.[frame]
+      const prev = interval(k) === 3 ? meta?.cycles?.[frame-1] : null
+      const runs = [...new Set([prev,run].filter(Number.isFinite))]
+      const cycle = row && runs.length ? runs.map(cycleLabel).join(' + ') : '–'
       const status = !(k in data) ? 'Memuat…' : failed.includes(k) ? 'Gagal dimuat' :
         (k === 'aifs' && !common) ? 'Di luar jadwal' : !row ? 'Belum tersedia' :
-        preferPoint ? 'API titik' : t >= info.models[k].cycleEnd * 1000 ? 'Lintas siklus' : 'Grid peta'
-      return [MODELS[k], ...[0,1,2,3].map(j => num(row?.[j])), status]
+        preferPoint ? 'API titik' : row.mixedCycles || t >= meta.cycleEnd * 1000 ? 'Lintas siklus' :
+        meta.resolution ? resolutionText(meta.resolution) : 'Grid peta'
+      return [MODELS[k], num(row?.[0]), amountText(row?.[1]), row ? describe(row,6) : '–',
+        num(row?.[2]), panelWind(row?.[3]), status, ...(preferPoint ? [] : [cycle])]
     })
     result.className = 'comparison'
     result.innerHTML =
-      '<p><b>' + stamp(t) + ' · ' + sourceName() + '</b><br>Hujan 6 jam dari ' +
-      stamp(t - 6 * H) + ' hingga ' + clock(t) + ' ' + zone() + '.</p>' +
-      makeTable(['Model','°C','mm/6 jam','RH %','km/jam','Status'], records) +
+      '<p><b>' + stamp(t) + ' · ' + (preferPoint ? 'API titik' : 'Grid peta') + '</b><br>' +
+      'Akumulasi 6 jam dari ' + stamp(t - 6 * H) + ' hingga ' + stamp(t) + '.</p>' +
+      makeTable(['Model','°C','mm/6 jam','Cuaca','RH %',panelWindUnit(),'Sumber',
+        ...(preferPoint ? [] : ['Siklus UTC'])], records) +
       (!common ? '<p>AIFS tersedia setiap 6 jam. Pilih jam bersama untuk melihat ketiga model.</p>' +
         '<button class="action" id="commonTime"></button>' : '') +
       (failed.length ? '<p>Sebagian grid gagal dimuat. Buka lagi tab Bandingkan untuk mencoba ulang.</p>' : '') +
-      '<p>GFS dan IFS menjumlahkan dua interval 3 jam, AIFS memakai satu interval 6 jam. Angka lain berlaku pada akhir interval. Tanda – berarti data tidak lengkap.</p>'
+      '<p>Kategori hujan mengikuti rata-rata mm/jam selama enam jam. Hujan sesaat dapat lebih deras atau lebih ringan. ' +
+      'GFS dan IFS menjumlahkan dua interval 3 jam, AIFS memakai satu interval 6 jam. ' +
+      'Dua interval grid dari siklus berbeda tidak dijumlahkan. Angka lain berlaku pada akhir interval. Tanda – berarti data tidak lengkap.</p>'
     if (!common) {
       const i = nearest(t - 3 * H)
       const j = times[i] % (6 * H) === 0 ? i : nearest(t + 3 * H)
@@ -370,13 +564,13 @@ async function details(tab = 'compare') {
       result.innerHTML =
         '<p><a href="https://www.bmkg.go.id/" target="_blank" rel="noopener">BMKG</a> · Prakiraan desa sesuai periode yang diterbitkan.</p>' +
         makeTable(
-          [zone(), 'Cuaca', '°C', 'RH %', 'km/jam'],
+          [zone(), 'Cuaca', '°C', 'RH %', panelWindUnit()],
           records.map((v) => [
             stamp(v.ms),
             v.weather_desc || '–',
             num(checked('temperature_2m', v.t)),
             num(checked('relative_humidity_2m', v.hu)),
-            num(checked('wind_speed_10m', v.ws)),
+            panelWind(checked('wind_speed_10m', v.ws)),
           ]),
         )
     } else {
@@ -397,18 +591,14 @@ async function details(tab = 'compare') {
         if (ms >= start && ms < start + 3 * D && Number.isFinite(h.temperature_2m?.[i]))
           records.push([
             stamp(ms),
-            ...[
-              h.temperature_2m?.[i],
-              h.precipitation?.[i],
-              h.relative_humidity_2m?.[i],
-              h.wind_speed_10m?.[i],
-            ].map(num),
+            num(h.temperature_2m?.[i]), amountText(h.precipitation?.[i]),
+            num(h.relative_humidity_2m?.[i]), panelWind(h.wind_speed_10m?.[i]),
           ])
       })
       result.innerHTML =
         '<p>Reanalisis ERA5 via Open-Meteo. Hanya jam yang sudah tersedia dalam tiga hari terakhir yang ditampilkan. Rilis biasanya tertunda beberapa hari.</p>' +
         (records.length
-          ? makeTable([zone(), '°C', 'mm/jam', 'RH %', 'km/jam'], records)
+          ? makeTable([zone(), '°C', 'mm/jam', 'RH %', panelWindUnit()], records)
           : 'Belum ada data ERA5 dalam rentang ini.')
     }
   } catch {
@@ -481,27 +671,37 @@ function updateClock() {
   const label = 'Kini ' + digits(d.getHours()) + '.' + digits(d.getMinutes()) + ' ' +
     (deviceOffset ? ZONES[deviceOffset] : (deviceZone === 'UTC' ? 'UTC' : 'lokal'))
   const el = $('live-time')
-  if(el.textContent !== label) el.textContent = label
+  if (el.textContent !== label) {
+    el.textContent = label
+    markCurrentTime()
+  }
   el.title = 'Jam perangkat · ' + deviceZone
 }
 function init() {
+  setupForecast()
+  window.mapPrefs?.restore()
   updateClock()
   $('now').title = 'Ikuti waktu model terdekat dengan jam perangkat'
   period()
   step = nearest(Date.now())
   mapEvents()
-  table()
   resize()
   play(false)
   refreshRows()
-  $('notice').hidden = true
+  loadMap(true)
   outlines().catch(() => toast('Batas wilayah belum termuat.'))
   setupSearch().catch(() => toast('Daftar wilayah belum termuat.'))
-  loadPoint()
-  loadMap(true)
   $('table').onclick = (e) => {
     const c = e.target.closest('.slot')
     if (c) go(+c.dataset.t)
+  }
+  $('table').onkeydown = e => {
+    if (!e.target.closest('.slot') || e.altKey || e.metaKey || e.ctrlKey) return
+    const target = {ArrowLeft:step-1, ArrowRight:step+1, Home:0, End:times.length-1}[e.key]
+    if (!Number.isInteger(target)) return
+    e.preventDefault()
+    go(clamp(target,0,times.length-1))
+    $('table').querySelector('.slot[aria-pressed=true]')?.focus({preventScroll:true})
   }
   $('time').oninput = (e) => go(+e.target.value)
   $('now').onclick = () => go(nearest(Date.now()), true)
@@ -515,14 +715,6 @@ function init() {
     if(!following&&times[step]!==at)toast('Jam model berbeda. Waktu terdekat dipilih.')
   }
   $('play').onclick = () => play(!playing)
-  $('collapse').onclick = () => {
-    const b = $('dock').classList.toggle('mini'),
-      title = b ? 'Tampilkan prakiraan' : 'Ciutkan prakiraan'
-    $('collapse').setAttribute('aria-expanded', !b)
-    $('collapse').setAttribute('aria-label', title)
-    $('collapse').title = title
-    if (!b) requestAnimationFrame(reveal)
-  }
   $('extra').onclick = () => openDialog(details)
   $('help').onclick = $('status').onclick = () => openDialog(info)
   $('close').onclick = () => $('modal').close()
@@ -544,6 +736,8 @@ function init() {
     resize()
     reveal()
   }).observe(map)
-  if (innerHeight < 510) $('collapse').click()
+  if (innerHeight < 510 && !window.mapPrefs?.restored) setForecastMode('mini')
+  window.mapPrefs?.start()
+  window.explore?.start()
 }
 init()

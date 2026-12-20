@@ -1,6 +1,10 @@
 # Peta Cuaca Indonesia | ITERA
 
-Panduan ini berlaku untuk versi peta 7 hari. Halaman baru memuat frontend/cuaca dan memakai backend/global_grid.py dan backend/rolling.py melalui GitHub Actions.
+Peta tujuh hari memakai antarmuka di `frontend/cuaca` dan paket data dari `backend/multimodel.py`. Baca [panduan pratinjau](docs/pratinjau.md), [audit hujan](docs/audit-hujan.md) dan [catatan desain](design.md) untuk versi terbaru. Bagian yang membahas grid generasi sebelumnya tetap tersedia sebagai catatan teknis.
+
+Cari wilayah atau ketik lintang dan bujur, misalnya `-5.3971, 105.2668`. Pilih **Tren** untuk melihat perubahan parameter sepanjang hari. Klik jam pada grafik untuk mengubah waktu peta atau gunakan tombol panah. Tombol **Tabel** mengembalikan deret prakiraan.
+
+Preferensi disimpan di peramban ini, termasuk titik terakhir, koordinat, lima pilihan terakhir, tampilan peta dan pengaturan panel. GPS yang dipulihkan diberi nama **Lokasi terakhir**. Gunakan **Preferensi peta** untuk memperbarui GPS, menghapus riwayat atau mereset seluruh pilihan peta di perangkat bersama. Respons prakiraan tidak disimpan sebagai preferensi.
 
 ## Peringatan dini cuaca BMKG
 
@@ -10,7 +14,7 @@ Panduan ini berlaku untuk versi peta 7 hari. Halaman baru memuat frontend/cuaca 
 - Jika rilis memuat daftar nama yang dikenali, panel mengelompokkan kecamatan yang cocok secara unik dalam provinsi menggunakan data wilayah 2025. Nama ambigu atau tidak cocok ditampilkan terpisah. Pengelompokan ini hanya alat bantu. Lihat **Teks resmi selengkapnya** untuk keterangan dan imbauan asli BMKG.
 - Susunan menu parameter hanya mengikuti ukuran layar. Di desktop lebarnya minimal 900 piksel untuk tampilan 3 × 3. Pada ponsel, geser bilah parameter ke samping.
 - Tekan **ID** untuk melihat kembali seluruh Indonesia setelah memperbesar peta. **Lihat di peta** pada rincian tetap dapat menyorot satu rilis secara terpisah. Menutup sorotan mempertahankan pilihan layer nasional. Menggeser waktu atau memutar prakiraan menjeda layer. Tekan **Kini** untuk kembali ke waktu sekarang. Sakelar peta tidak mematikan daftar atau pemeriksaan lokasi.
-- Tekan tombol segitiga **Peringatan** di bilah atas. Warna merah dan angka menunjukkan jumlah peringatan yang mencakup titik terpilih. Jika titik tidak cocok, angka kuning menunjukkan jumlah nasional. Tanda tanya berarti status belum pasti dan tanda tambah berarti ada rincian lain yang belum dimuat.
+- Tekan **Peringatan** di bilah atas. Warna merah dan angka menunjukkan jumlah peringatan yang mencakup titik terpilih. Jika tidak ada peringatan yang cocok, penghitung menunjukkan jumlah nasional. Tanda tanya berarti status belum pasti dan tanda tambah berarti ada rincian lain yang belum dimuat.
 - Pencocokan menggunakan koordinat pilihan dan poligon CAP di peramban. Koordinat perangkat tidak dikirim ke layanan peringatan. Untuk desa atau kota, hasil hanya berlaku bagi titik yang dipilih. Periksa nama kecamatan pada **Rincian BMKG**, terutama dekat tepi area dan saat akurasi GPS rendah. Ketiadaan peringatan tidak menjamin kondisi aman.
 - Jam berlaku memakai zona rilis. Waktu pemeriksaan dan pembaruan di atas panel memakai zona pilihan. Jam perangkat harus tepat. Peringatan mengikuti waktu sekarang sekalipun prakiraan digeser. **Lihat di peta** mengembalikan penggeser ke Kini dan memusatkan peta pada area peringatan tanpa mengganti titik pilihan. Tutup sorotan dengan tombol merah di bawah peta atau geser waktu.
 - Sumber resmi [BMKG](https://www.bmkg.go.id/data/cap) menyediakan [daftar RSS](https://www.bmkg.go.id/alerts/nowcast/id) dan XML CAP per wilayah. Tab yang terlihat memeriksa pembaruan setiap lima menit. Pemutakhiran manual diberi jeda minimal 65 detik. Server lokal dan peramban membatasi laju permintaan. Banyak pengguna pada IP yang sama masih dapat terkena batas 60 permintaan per menit per IP dari BMKG.
@@ -66,7 +70,7 @@ Panduan ini berlaku untuk versi peta 7 hari. Halaman baru memuat frontend/cuaca 
 
 ## Pengujian
 
-Jalankan python3 dev_server.py 8091 dari akar repositori untuk meninjau tampilan secara opsional. Buka http://127.0.0.1:8091 lalu muat ulang. Jika port terpakai, pilih 8092. Server bawaan Python tidak memerlukan venv. Peta lokal meminta grid terbaru ke https://baliga-04.github.io/website/rolling-data/ jika grid lokal kosong. Sebelum publikasi pertama, status Peta dasar saja dapat muncul. Hindari mengunduh data model di laptop.
+Untuk meninjau tampilan dengan paket multimodel yang terakhir dipublikasikan, jalankan `python dev_server.py 8125 --pages` dari akar repositori. Buka [pratinjau lokal](http://127.0.0.1:8125/website/). Pilih port lain bila port tersebut sedang dipakai. Keterangan Peta dasar saja dapat muncul selama paket data belum tersedia.
 
 Sesudah publikasi, periksa halaman lokasi Simawang, pindah ke Jayapura dan cek perubahan WIB ke WIT. Uji batas waktu pada kedua ujung penggeser. Ganti model, buka Detail, dan pastikan panel informasi menampilkan siklus dan waktu paket. Periksa juga https://baliga-04.github.io/website/rolling-data/index.json untuk tiga entri model.
 

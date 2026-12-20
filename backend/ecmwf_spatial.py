@@ -50,12 +50,15 @@ def field_plan(meta):
 
 
 def source_times(domain,cycle,valid,meta):
-    # IFS0.25/0.1 punya keluaran 3 jam dalam horizon benchmark; AIFS 6 jam.
-    # HRES native per jam sampai lead 90h (kemudian 3 jam hingga 144h).
+    # IFS 0,25° sudah 3 jam, AIFS sudah 6 jam. HRES beralih dari 1 ke
+    # 3 jam sesudah +90 jam. Batas ini hanya berlaku untuk data spatial.
+    span=6 if domain==AIFS else 3
+    if cycle%(6*H) or valid%(span*H) or valid<=cycle:
+        raise ValueError('Interval ECMWF tidak sejajar siklus')
     if domain=='ecmwf_ifs' and valid-cycle>144*H:raise ValueError('HRES melebihi horizon langkah 3 jam')
     if domain=='ecmwf_ifs' and valid-cycle<=90*H:
         return [(valid-2*H,1),(valid-H,1),(valid,1)]
-    return [(valid,6 if domain==AIFS else 3)]
+    return [(valid,span)]
 
 
 def check_forecast(meta,ref,times):

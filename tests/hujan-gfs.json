@@ -1,0 +1,220 @@
+{
+  "run": "2026-12-20T12:00Z",
+  "valid": "2026-12-21T09:00Z",
+  "hourly": [
+    "2026-12-21T07:00",
+    "2026-12-21T08:00",
+    "2026-12-21T09:00"
+  ],
+  "urls": [
+    "https://openmeteo.s3.us-west-2.amazonaws.com/data_spatial/ncep_gfs013/2026/12/20/1200Z/2026-12-21T0700.om",
+    "https://openmeteo.s3.us-west-2.amazonaws.com/data_spatial/ncep_gfs013/2026/12/20/1200Z/2026-12-21T0800.om",
+    "https://openmeteo.s3.us-west-2.amazonaws.com/data_spatial/ncep_gfs013/2026/12/20/1200Z/2026-12-21T0900.om"
+  ],
+  "sha256": "171c4cdbdab7a84d191c1cb5f77a50fc7438d40990ebafa85368c91c8d2bce0c",
+  "nodes": 93744,
+  "query": "https://api.open-meteo.com/v1/forecast?latitude=-5.3971%2C-5.727%2C-6.1754%2C-6.9175%2C-7.2575%2C-5.1477%2C3.5952%2C-2.5337&longitude=105.2668%2C105.5928%2C106.8272%2C107.6191%2C112.7521%2C119.4327%2C98.6722%2C140.7181&timezone=GMT&start_hour=2026-12-21T07%3A00&end_hour=2026-12-21T09%3A00&models=gfs_global%2Cecmwf_ifs025%2Cecmwf_aifs025_single&hourly=precipitation%2Cweather_code",
+  "received": "Sun, 20 Dec 2026 18:58:03 GMT",
+  "points": [
+    {
+      "name": "Bandar Lampung",
+      "lat": -5.3971,
+      "lon": 105.2668,
+      "cell": [
+        -5.447441,
+        105.234375
+      ],
+      "api": [
+        0.3,
+        0.4,
+        0.1
+      ],
+      "native": [
+        0.3,
+        0.4,
+        0.1
+      ],
+      "corners": [
+        8,
+        2,
+        33,
+        24
+      ]
+    },
+    {
+      "name": "Kalianda",
+      "lat": -5.727,
+      "lon": 105.5928,
+      "cell": [
+        -5.68174,
+        105.58594
+      ],
+      "api": [
+        0.1,
+        0.0,
+        0.0
+      ],
+      "native": [
+        0.1,
+        0.0,
+        0.0
+      ],
+      "corners": [
+        0,
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Jakarta",
+      "lat": -6.1754,
+      "lon": 106.8272,
+      "cell": [
+        -6.150337,
+        106.875
+      ],
+      "api": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "native": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "corners": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Bandung",
+      "lat": -6.9175,
+      "lon": 107.6191,
+      "cell": [
+        -6.9703827,
+        107.578125
+      ],
+      "api": [
+        1.2,
+        1.0,
+        1.2
+      ],
+      "native": [
+        1.2,
+        1.0,
+        1.2
+      ],
+      "corners": [
+        22,
+        41,
+        26,
+        32
+      ]
+    },
+    {
+      "name": "Surabaya",
+      "lat": -7.2575,
+      "lon": 112.7521,
+      "cell": [
+        -7.2046814,
+        112.734375
+      ],
+      "api": [
+        1.6,
+        0.7,
+        2.7
+      ],
+      "native": [
+        1.6,
+        0.7,
+        2.7
+      ],
+      "corners": [
+        76,
+        123,
+        50,
+        77
+      ]
+    },
+    {
+      "name": "Makassar",
+      "lat": -5.1477,
+      "lon": 119.4327,
+      "cell": [
+        -5.2131424,
+        119.41406
+      ],
+      "api": [
+        1.2,
+        1.0,
+        1.1
+      ],
+      "native": [
+        1.2,
+        1.0,
+        1.1
+      ],
+      "corners": [
+        33,
+        23,
+        42,
+        30
+      ]
+    },
+    {
+      "name": "Medan",
+      "lat": 3.5952,
+      "lon": 98.6722,
+      "cell": [
+        3.573059,
+        98.671875
+      ],
+      "api": [
+        0.4,
+        0.4,
+        0.5
+      ],
+      "native": [
+        0.4,
+        0.4,
+        0.5
+      ],
+      "corners": [
+        26,
+        25,
+        23,
+        13
+      ]
+    },
+    {
+      "name": "Jayapura",
+      "lat": -2.5337,
+      "lon": 140.7181,
+      "cell": [
+        -2.5187073,
+        140.74219
+      ],
+      "api": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "native": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "corners": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

@@ -129,15 +129,20 @@ function zoneAt(lat, lon) {
 function freePoint(lat, lon) {
   const match = zoneAt(lat, lon)
   const coords = [lat,lon].map(n => n.toFixed(3).replace('.', ',') + '°').join(' · ')
-  let city, distance = 1.2
+  // Di luar garis pantai yang disederhanakan, zona kota sekitar (±22 km)
+  // hanya acuan sementara dan tidak menentukan provinsi administratif.
+  let city, distance = match ? 1.2 : .2
+  const nearbyZones = new Set()
   for (const c of cities) {
-    if (!match || c.offset !== match.offset || !c.path.endsWith(match.province)) continue
+    if (match && (c.offset !== match.offset || !c.path.endsWith(match.province))) continue
     const d = Math.hypot(c.lat-lat, c.lon-lon)
+    if (!match && d < .2) nearbyZones.add(c.offset)
     if (d < distance) { city = c; distance = d }
   }
-  return {lat, lon, code: '', custom: true, path: coords,
+  if (!match && nearbyZones.size !== 1) city = null
+  return {lat, lon, code: '', custom: true, path: coords, city:city?.point?.n,
     name: city ? 'Sekitar ' + city.name : match?.province || 'Titik peta',
-    province: match?.province, offset: match?.offset ?? 7, uncertain: !match}
+    province: match?.province, offset: match?.offset ?? city?.offset ?? 7, uncertain: !match}
 }
 function zonePanel() {
   const p = selected
@@ -145,7 +150,8 @@ function zonePanel() {
   const body = $('dialog-body')
   body.innerHTML = '<h2>Zona waktu titik</h2><p>' + esc(p.path) + '</p><p>' +
     (detected ? esc(detected.province) + ' · ' + ZONES[detected.offset] :
-      'Titik tidak dapat dipastikan dari batas provinsi. WIB dipakai sebagai acuan awal. Pilih zona tampilan secara manual.') +
+      'Titik di luar batas provinsi yang terbaca. ' + ZONES[freePoint(p.lat,p.lon).offset] +
+      ' menjadi acuan sementara. Zona dapat mengikuti kota terdekat di pesisir. Pilih zona tampilan secara manual.') +
     '</p><div class="zone-actions">' +
     [7,8,9].map(z => '<button class="action" data-zone="' + z + '" aria-pressed="' +
       (p.offset === z) + '">' + ZONES[z] + ' (UTC+' + z + ')</button>').join('') +
@@ -175,9 +181,12 @@ function choose(p, focus = true, keepDock = false) {
   choiceRev++
   pinned = true
   selected = p
+  window.mapPrefs?.remember(p)
   window.bmkgNowcast?.locationChanged()
   $('search').value = ''
   $('hits').replaceChildren()
+  $('search').setAttribute('aria-expanded','false')
+  $('search').removeAttribute('aria-activedescendant')
   $('search').blur()
   play(false)
   const at = following ? Date.now() : times[step]
@@ -187,6 +196,28 @@ function choose(p, focus = true, keepDock = false) {
   else paint()
   if (!keepDock && $('dock').classList.contains('mini')) $('collapse').click()
   loadPoint()
+}
+// Decimal degrees, latitude first. Administrative codes such as 18.71 are not pairs.
+function parseCoordinates(raw) {
+  const s = raw.trim().toUpperCase().replace(/−/g,'-').replace(/°/g,'')
+  if (!/^[+-]?\d/.test(s) || !/[,;\s]|(?:LS|LU|BT|BB|[NSWE])/.test(s)) return null
+  let pair = s.match(/^([+-]?\d+(?:\.\d+)?)\s*([NS]|LU|LS)?(?:\s*[,;]\s*|\s+)([+-]?\d+(?:\.\d+)?)\s*([EW]|BT|BB)?$/)
+  if (!pair && /;|\d,\d+\s+/.test(s))
+    pair = s.match(/^([+-]?\d+(?:,\d+)?)\s*([NS]|LU|LS)?(?:\s*;\s*|\s+)([+-]?\d+(?:,\d+)?)\s*([EW]|BT|BB)?$/)
+  if (!pair) return {error:'Gunakan lintang, bujur. Contoh −5.3971, 105.2668 atau 5.3971 LS 105.2668 BT.'}
+  function sign(value, direction) {
+    const n = Number(value.replace(',','.'))
+    if (!direction) return n
+    const minus = ['LS','BB','S','W'].includes(direction)
+    if ((n<0 && !minus) || (value.startsWith('+') && minus)) return NaN
+    return minus ? -Math.abs(n) : n
+  }
+  const lat = sign(pair[1],pair[2]), lon = sign(pair[3],pair[4])
+  if (!(Math.abs(lat)<=90 && Math.abs(lon)<=180))
+    return {error:'Periksa arah dan urutan. Lintang −90 sampai 90, lalu bujur −180 sampai 180.'}
+  const world = lon<W || lon>E || lat<S || lat>T
+  const p=world ? worldPoint(lat,lon) : freePoint(lat,lon)
+  return {...p, coordinate:true, path:lat+', '+lon, name:world?'Koordinat global':p.name}
 }
 let wilayahNames
 async function setupSearch() {
@@ -240,12 +271,17 @@ async function setupSearch() {
     return records
   }
 
-  const cityData = getJSON('data/id_places.json')
-  wilayahNames = getJSON('data/wilayah-2025.json')
-  async function load() {
-    if (!index && !loading)
+  let cityData, cityIndex
+  async function load(full = false) {
+    if (index) return index
+    if (!cityIndex && !loading) {
+      cityData ??= getJSON('data/id_places.json').catch(err => {cityData=null; throw err})
+      wilayahNames ??= getJSON('data/wilayah-2025.json').catch(err => {wilayahNames=null; throw err})
       loading = Promise.all([wilayahNames, cityData]).then(([names, coords]) => {
-        const places = buildIndex(names, coords)
+        // Label peta hanya perlu provinsi dan kabupaten. Tunda indeks desa hingga dicari.
+        const top = {}
+        for (const code in names) if (code.length <= 5) top[code] = names[code]
+        const places = buildIndex(top, coords)
         cities = places
           .filter((p) => p.point)
           .map((p) => ({
@@ -255,14 +291,36 @@ async function setupSearch() {
             offset: offsetFor(p.code),
           }))
           .sort((a, b) => Number(b.point.n.startsWith('Kota ')) - Number(a.point.n.startsWith('Kota ')))
+        if (selected.custom && selected.uncertain && !selected.manual && !worldMode()) {
+          const near = freePoint(selected.lat,selected.lon)
+          if (near.city && near.offset !== selected.offset) {
+            const at = following ? Date.now() : times[step]
+            Object.assign(selected,{offset:near.offset,city:near.city})
+            period()
+            step=nearest(at)
+            refreshRows()
+          }
+        }
         paint()
-        return (index = places)
-      })
-    return index || loading
+        window.explore?.cityShortcuts()
+        cityIndex = places
+      }).finally(() => {loading = null})
+    }
+    if (!cityIndex) await loading
+    if (!full) return cityIndex
+    const [names,coords] = await Promise.all([wilayahNames,cityData])
+    return index ??= buildIndex(names,coords)
   }
   async function select(record) {
     finishLocation()
     close()
+    if (Number.isFinite(record.lat) && Number.isFinite(record.lon)) {
+      if (record.world && !worldMode()) changeModel('world')
+      const p=record.coordinate ? parseCoordinates(record.lat+', '+record.lon) : {...record}
+      if (record.manual) Object.assign(p,{offset:record.offset,manual:true,uncertain:false})
+      choose(p)
+      return
+    }
     const rev = ++choiceRev
     input.value = record.name
     if (record.level === 1 || record.level === 3 || (record.level === 2 && !record.point)) {
@@ -271,13 +329,15 @@ async function setupSearch() {
     }
     if (record.code === '13.04.03.2001')
       return choose({ ...record, lat: -0.578, lon: 100.562, offset: 7 })
-    if (record.point) return choose({ ...record, ...record.point, offset: offsetFor(record.code) })
+    const province=record.path.split(', ').at(-1)
+    if (record.point) return choose({ ...record, ...record.point, city:record.name, province, offset: offsetFor(record.code) })
     note('Memeriksa koordinat BMKG…')
     try {
       const entry = await village(record.code)
       if (rev !== choiceRev) return
       choose({
         ...record,
+        province, city:record.path.split(', ').at(-2),
         lat: +entry.lokasi.lat,
         lon: +entry.lokasi.lon,
         offset: offsetFor(record.code),
@@ -339,9 +399,10 @@ async function setupSearch() {
     }
     return groups.flat()
   }
-  function draw(rows) {
+  function draw(rows, heading) {
     close()
     if (!rows.length) return note('Tidak ditemukan. Coba nama desa atau kode wilayah.')
+    if (heading) list.append(el('div',heading,'search-label'))
     input.setAttribute('aria-expanded', 'true')
     let offset = 0
     function more() {
@@ -351,7 +412,7 @@ async function setupSearch() {
         item.id = 'wilayah-' + offset++
         item.setAttribute('role', 'option')
         item.setAttribute('aria-selected', 'false')
-        item.append(el('strong', p.name), el('small', (p.level === 4 ? 'Desa/kel. · ' : '') + p.path))
+        item.append(el('strong', p.name), el('small', (p.coordinate?'Koordinat · ':p.level === 4 ? 'Desa/kel. · ' : '') + p.path))
         item.addEventListener('click', () => select(p))
         list.append(item)
       }
@@ -370,18 +431,26 @@ async function setupSearch() {
     close()
     const q = input.value.trim().replace(/way\s*huwi/i, 'Way Hui'),
       request = revision
-    if (!q) return
+    if (!q) return historyList()
+    const coords = parseCoordinates(q)
+    if (coords) return coords.error ? note(coords.error) : draw([coords],'Lintang, bujur')
     if (!index) note('Memuat daftar wilayah…')
     try {
-      const all = await load()
+      const all = await load(true)
       if (request === revision) draw(results(all, q))
     } catch {
       if (request === revision) note('Daftar wilayah gagal dimuat. Coba ketik lagi.')
     }
   }
+  function historyList() {
+    const recent=window.mapPrefs?.recent || []
+    if (recent.length) draw(recent,'Terakhir dipilih')
+    else note('Cari wilayah atau masukkan lintang, bujur. Contoh −5.3971, 105.2668')
+  }
   input.addEventListener('focus', () => {
     load().catch(() => {})
     if (input.value) input.select()
+    else historyList()
   })
   input.addEventListener('input', search)
   input.addEventListener('keydown', async (e) => {

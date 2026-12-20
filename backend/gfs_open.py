@@ -82,9 +82,15 @@ def quant(f,v):
   qv[mask]=-32768
  return qv,dict(min=lo_v,max=hi_v,**q)
 def aggregate(f,a):
+ # Fungsi ini khusus tiga sampel per jam. Jangan menjumlahkan lagi
+ # akumulasi yang sudah berbentuk satu langkah 3 atau 6 jam.
+ if f not in ACC or len(a)!=3 or any(x.shape!=a[0].shape for x in a):
+  raise ValueError('Butuh tiga bidang per jam dengan bentuk sama')
  if f=='precipitation':
   for x in a:
-   if x.min()<-.2 or x.max()>1500:raise ValueError('Hujan per jam di luar rentang')
+   # Nilai kosong merambat ke pemeriksaan akhir dan menggagalkan paket.
+   # NaN tidak boleh menutupi pelanggaran batas di sel lain.
+   if np.any(x<-.2) or np.any(x>1500):raise ValueError('Hujan per jam di luar rentang')
   return sum(np.maximum(x,0) for x in a)
  for x in a:
   if x.min()<-50 or x.max()>1600:raise ValueError("Radiasi per jam di luar rentang")
@@ -93,6 +99,8 @@ def aggregate(f,a):
 
 def frame(valid,ref,executor,global_requested=True):
  tick=time.monotonic();cycle=cycle_for(valid,ref)
+ if valid%S or cycle%(6*H) or not S<=valid-cycle<=120*H:
+  raise ValueError('Interval GFS di luar cakupan tiga sampel per jam')
  # All 3 hourly values from one common cycle; valid hour 3 or >=6.
  jobs=[(D13,cycle,valid,PRIMARY),(D25,cycle,valid,ALT),(D13,cycle,valid-H,ACC),(D13,cycle,valid-2*H,ACC)]
  results=list(executor.map(lambda x:read_file(*x,global_requested),jobs))

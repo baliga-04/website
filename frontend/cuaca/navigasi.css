@@ -1,0 +1,249 @@
+:root {
+  --color-bg:#0f2936; --color-surface-1:#ffffff;
+  --ink:var(--color-bg); --navy:var(--ink); --paper:var(--color-surface-1);
+  --blue:var(--ink); --accent:var(--paper); --tidal:var(--ink);
+  --ocean:#ffffff14; --shadow:0 1px 4px #0f293638; --line:#dce4e6; --edge:14px;
+}
+header {height:58px;gap:12px;padding:0 18px;background:var(--ink)}
+header .brand {gap:9px;font-size:clamp(16px,1.2vw,20px)}
+header .brand>svg {width:37px}
+header .brand svg path[fill] {fill:currentColor}
+header .brand small {color:#fff;letter-spacing:.09em}
+header .brand div {letter-spacing:-.027em}
+header .lookup:focus-within {outline:2px solid white;outline-offset:1px}
+header .lookup {height:36px;max-width:510px;border-radius:10px;background:var(--ocean)}
+header .lookup input {min-width:0;width:100%;text-overflow:ellipsis}
+#hits {max-height:min(415px,60dvh);border-radius:12px;border:1px solid var(--line);z-index:12}
+#hits .search-item {padding:10px;border-radius:7px;cursor:pointer;line-height:1.4;white-space:normal}
+#hits .search-item strong {display:block;font-size:14px}
+#hits .search-item small,.search-empty {font-size:12px;color:#405c6b}
+#hits .search-item:hover,#hits [aria-selected=true] {background:#e6f2f7;box-shadow:inset 3px 0 #e4a624}
+#hits .search-label {padding:6px 10px;font-size:11px;letter-spacing:.06em;font-weight:750;text-transform:uppercase;color:#4a6370}
+header .about {gap:8px}
+header .about #warnings,header #model,header .identcloud,header #settings,header .about #help {height:35px;border-radius:9px}
+header #settings,header .about #help {background:transparent;color:#e3f0f5;width:30px;display:grid;place-items:center;flex:none;padding:0}
+header #settings {margin-left:-8px}
+header #settings:hover,header .about #help:hover {background:#224451;color:var(--accent)}
+header .identcloud {background:transparent;border:1px solid #ffffff65;color:white;font-size:14px;gap:7px;padding:0 12px;font-weight:550}
+header .identcloud:hover {background:white;color:var(--ink)}
+header #model, main #tools button, main #tools>div, main #layer-panel, main #layer-panel #layers button {background-color:var(--paper)}
+header #model {color:var(--ink)}
+header #model {width:130px}
+button:focus-visible, select:focus-visible, a:focus-visible {outline:3px solid #ffb42f;outline-offset:2px}
+.prefs {display:grid;gap:14px}
+.prefs label {display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px;font-weight:650}
+.prefs select,.prefs button {min-height:40px;padding:8px 12px;border-radius:9px;border:1px solid #bdced6;background:white;color:var(--ink);font:inherit}
+.prefs button:hover {background:#ebf4f8}
+.prefs button:disabled {opacity:.55}
+.prefs #reset-map {color:#9e312c}
+#layer-panel {
+  position:absolute;inset:var(--edge) auto auto var(--edge);
+  z-index:2;width:48px;display:flex;flex-flow:column;align-items:stretch;
+  max-height:calc(100% - 99px);border-radius:13px;background:#fff;
+  padding:4px;box-shadow:var(--shadow);
+}
+main #layer-panel #layers {
+  display:flex;position:static;flex:1 1 auto;max-height:none;min-height:0;
+  flex-flow:column;gap:2px;width:auto;box-shadow:none;
+  border-radius:0;background:transparent;overflow:auto;overscroll-behavior:contain;
+}
+main #layer-panel #layers[hidden],#layer-menu span,main #layers button span {display:none}
+#layer-panel #layer-menu,main #layer-panel #layers button {
+  display:flex;position:relative;align-items:center;justify-content:center;flex:0 0 auto;
+  background:white;color:#173e51;gap:10px;height:clamp(34px,4.8vh,43px);width:100%;
+  min-height:0;min-width:0;padding:0;border-radius:9px;font-size:13px;line-height:1.1;
+  transition:background-color .16s,color .16s;
+}
+main #layer-panel #layer-menu {font-weight:750;color:var(--tidal);border-radius:8px;background:#e6f0ef;margin-bottom:5px}
+main #layer-panel #layers button[aria-pressed=true] {background:var(--ink);color:white;font-weight:700}
+main #layers button[aria-pressed=true]::after {
+  content:"";position:absolute;width:3px;height:15px;left:1px;top:50%;
+  transform:translateY(-50%);background:white;border-radius:2px;
+}
+main #layer-panel #layers button:hover:not(:disabled):not([aria-pressed=true]),#layer-menu:hover {background:#deedf5}
+main #layer-panel button:focus-visible {outline-offset:-3px;outline-color:#106b9d}
+main #layer-panel[data-mode=hidden] #layer-menu {margin:0;background:var(--navy);color:#fff}
+main #layer-panel[data-mode=expanded] {width:141px}
+main #layer-panel[data-mode=expanded] button span {display:block}
+main #layer-panel[data-mode=expanded] #layers button,main #layer-panel[data-mode=expanded] #layer-menu {justify-content:flex-start;padding:0 12px}
+main #tools {right:var(--edge);top:var(--edge);gap:7px;max-height:calc(100% - 58px);overflow:auto;scrollbar-width:none;border-radius:10px}
+main #tools button,main #tools>div {background:var(--paper);color:var(--ink);border-radius:10px}
+main #tools button[aria-pressed=true],main #tools button.located {background:var(--ink);color:white}
+main #tools button {width:40px;height:40px;padding:0}
+main #tools button:hover {background:#eaf0f1}
+main #tools>div button {border-radius:0}
+main #tools>div {overflow:hidden}
+main .map-keys {display:flex;top:var(--edge);left:auto;right:calc(var(--edge) + 50px);max-width:calc(100% - 236px);gap:6px;align-items:center;justify-content:flex-end;flex-direction:row;flex-wrap:wrap}
+main .map-keys #status {padding:8px 12px;font-size:12px;line-height:1.3;white-space:normal;border-radius:10px;min-height:34px;background:var(--ink)}
+main #bmkg-layer,.cyclone-controls button {min-height:34px;padding:5px 9px;font-size:12px;border-radius:10px;gap:6px}
+main #bmkg-layer[data-feed=loading],#cyclone-layer[data-feed=loading] {color:#527185}
+main #bmkg-layer[data-feed=unavailable],#cyclone-layer[data-feed=unavailable] {color:#822f17;background:#fff2e9}
+main #bmkg-layer[data-feed=partial] b,#cyclone-layer[data-feed=partial]+button b {color:#a05206}
+main .tag {background:var(--ink);border-radius:9px}
+main .tag b {color:white;border-left:1px solid #ffffff55;padding-left:9px}
+main .tag:after {left:var(--tag-tip,50%);border-top-color:var(--ink)}
+main #scale {left:var(--edge);bottom:var(--edge);min-width:0;width:240px;border-radius:11px;padding:9px 14px 10px;background:#0b2230f5;cursor:crosshair;line-height:1.2;pointer-events:auto}
+main #scale .numbers {position:relative;display:block;height:13px;gap:0;margin:0;font-size:11px;white-space:nowrap}
+#scale .numbers>div {position:absolute;transform:translateX(-50%)}
+#scale .numbers>div:first-child {transform:translateX(-16%)}
+#scale .numbers>div:last-child {transform:translateX(-82%)}
+main #scale .strip {border-radius:3px;height:7px;margin:7px 0 4px}
+#scale[data-reading]::before {content:attr(data-reading);position:absolute;right:0;bottom:calc(100% + 5px);color:var(--accent);background:var(--ink);padding:7px 9px;border-radius:7px;font-size:12px;pointer-events:none}
+main #credits {text-align:right;font-weight:650;right:var(--edge);bottom:10px;max-width:calc(100% - 270px)}
+/* Saat grid gagal, pusat peta dan poligon peringatan BMKG tetap interaktif. */
+main #notice:not([hidden]) {
+  inset:auto auto var(--edge) var(--edge);transform:none;pointer-events:none;
+  display:flex;align-items:center;gap:9px;z-index:3;font-size:13px;font-weight:650;
+  background:#fff;color:var(--ink);max-width:calc(100% - 94px);padding:10px 14px;
+  box-shadow:var(--shadow);border-radius:12px;
+}
+#notice button {pointer-events:auto;border-radius:7px;color:var(--ink);background:var(--accent);padding:8px 12px;white-space:nowrap}
+@media(max-width:940px) {
+  main #notice:not([hidden]) {padding:6px 8px;font-size:11px;gap:6px}
+  main #notice button {padding:7px 9px}
+  main:has(#notice:not([hidden])) #message {bottom:60px}
+}
+#notice:not(.failed)::before {content:"";width:14px;height:14px;flex:none;border-radius:50%;border:2px solid #c1d4e0;border-top-color:#08678e;animation:itera-load 1s linear infinite}
+@keyframes itera-load {to{transform:rotate(1turn)}}
+@media(min-width:651px) and (max-width:1060px) {
+  header {gap:8px;padding:0 12px}
+  header #settings {margin-left:-5px}
+  header .lookup {padding:0 9px}
+  header .lookup kbd {display:none}
+  header .about #warnings span {display:none}
+  header .about #warnings {min-width:34px}
+  header #model {width:116px}
+  header .identcloud {padding:0 9px}
+}
+@media(min-width:651px) and (max-width:899px) {
+  header .brand div {display:block;font-size:0}
+  header .brand small {font-size:10px;display:block;color:#fff}
+  header .brand {gap:5px}
+  header .lookup {position:relative}
+  #hits {width:max(100%,280px)}
+  main .map-keys {max-width:calc(100% - 220px)}
+  main .map-keys #status {font-size:11px;min-height:30px;padding:5px 9px}
+}
+@media(max-width:650px) {
+  :root {--edge:8px}
+  header {height:86px;grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:32px 34px;
+    gap:6px 5px;padding:6px 9px 8px}
+  header .brand {font-size:clamp(12px,3.7vw,16px);gap:5px}
+  header .brand svg {width:28px}
+  header .brand small {display:block;font-size:8px;margin:0}
+  header #settings {grid-area:1/2;height:32px;margin:0}
+  header .identcloud {grid-area:1/3;height:31px;font-size:12px;padding:0 8px}
+  header .lookup {grid-area:2/1;height:34px;position:static;max-width:none}
+  header .lookup kbd {display:none}
+  header .about {grid-area:2/2/3/4;gap:4px}
+  header .about #warnings,header .about #help,header #model {height:34px}
+  header .about #warnings {width:34px;min-width:0;padding:0;justify-content:center}
+  header .about #warnings span {display:none}
+  header .about #help {width:29px}
+  header #model {width:105px;padding-left:6px}
+  #hits {width:auto;inset:calc(100% + 1px) 7px auto}
+  main #layer-panel:not([data-mode=hidden]) {width:calc(100% - 16px);flex-direction:row;max-height:none;padding:3px;gap:4px;border-radius:11px}
+  main #layer-panel #layers {flex-direction:row;width:100%;min-width:0;max-width:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+  main #layer-panel #layers button,main #layer-panel #layer-menu {width:38px;height:38px;flex:1 0 38px;margin:0}
+  main #layer-panel #layer-menu {flex:0 0 36px}
+  main #layer-panel[data-mode=expanded] #layers button {width:auto;min-width:57px;height:47px;font-size:11px;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0 6px}
+  main #layer-panel[data-mode=expanded] #layer-menu {padding:0;justify-content:center;height:47px}
+  main #layer-panel[data-mode=expanded] #layer-menu span {display:none}
+  main #layer-panel[data-mode=hidden] {width:42px;padding:3px}
+  main .map-keys {left:8px;right:auto;max-width:calc(100% - 63px);top:58px;gap:4px;justify-content:flex-start}
+  main .map-keys #status {font-size:11px;min-height:27px;padding:5px 8px;max-width:100%}
+  main #tools {top:58px;max-height:calc(100% - 88px);gap:5px}
+  main #layer-panel[data-mode=expanded]~:is(#tools,.map-keys) {top:67px}
+  main #layer-panel[data-mode=hidden]~.map-keys {top:8px;left:56px;max-width:calc(100% - 110px)}
+  main #layer-panel[data-mode=hidden]~#tools {top:8px}
+  main #tools button {width:36px;height:36px}
+  main #bmkg-layer,.cyclone-controls button {font-size:11px;padding:4px 6px;min-height:30px;gap:4px}
+  main #scale {width:193px;padding:7px 10px;font-size:11px}
+  main #scale .numbers {font-size:10px;height:12px}
+  main #credits {display:block;right:6px;max-width:calc(100% - 216px);bottom:6px;line-height:1.2;font-size:9px}
+  .city,.city span {font-size:12px}
+}
+@media(max-width:380px) {
+  header {padding-inline:6px}
+  header .brand {font-size:12px;gap:4px}
+  header .brand>svg {width:23px}
+  header #model {width:94px}
+  header .identcloud>svg {display:none}
+  main #bmkg-layer,.cyclone-controls button {font-size:10px;gap:3px;padding:3px 4px}
+  main #scale {width:176px}
+  main #credits {max-width:calc(100% - 194px)}
+}
+main {container-type:size}
+@media (max-height:675px) and (min-width:651px) {
+  main #layer-panel {width:87px}
+  main #layer-panel #layers {display:grid;grid-template-columns:1fr 1fr;align-content:start}
+  main #layer-panel[data-mode=expanded] #layers {grid-template-columns:1fr}
+  main #layer-panel #layers button,main #layer-panel #layer-menu {height:32px}
+  main #layer-panel[data-mode=hidden] {width:44px}
+}
+@container (max-height:355px) {
+  main #tools {grid-template-columns:repeat(2,32px);gap:3px;max-height:calc(100% - 90px)}
+  main #tools>div {display:contents}
+  main #tools button {border-radius:7px!important;width:32px;height:32px}
+  main .map-keys {right:88px;max-width:calc(100% - 252px)}
+  main #scale {padding-block:6px}
+}
+@container (max-height:355px) and (max-width:650px) {
+  main .map-keys {right:auto;max-width:calc(100% - 89px)}
+  main #bmkg-layer,.cyclone-controls button,main .map-keys #status {padding:3px 5px;font-size:10px;min-height:26px}
+  main .map-keys #status {max-width:100%}
+}
+@container (max-height:355px) and (max-width:650px) {
+  main #tools {display:grid;grid-template-columns:repeat(2,31px);max-height:calc(100% - 100px)}
+  main #tools button {width:31px;height:31px}
+  main .map-keys,main #layer-panel[data-mode=hidden]~.map-keys {display:flex;max-width:calc(100% - 87px);gap:3px}
+  main #layer-panel[data-mode=hidden]~.map-keys {max-width:calc(100% - 135px)}
+  main .map-keys #status {font-size:0;width:26px;line-height:0;height:26px;flex:none;padding:0}
+  main .map-keys #status::after {content:'i';font:italic 700 17px/26px Georgia,serif}
+  main #bmkg-layer,main #cyclone-layer,main #cyclone-list {font-size:10px;gap:3px;padding:3px 5px}
+  main #bmkg-layer i,main #cyclone-layer i {display:none}
+  main #cyclone-layer[aria-checked=true],main #bmkg-layer[aria-checked=true] {box-shadow:inset 0 -3px currentColor}
+  main #cyclone-list span[aria-hidden] {display:none}
+  main #cyclone-list {min-width:25px;justify-content:center}
+  main #scale {font-size:11px;line-height:1;padding:6px 9px}
+  main #scale .strip {margin:5px 0 3px;height:5px}
+}
+@media(max-width:340px) {
+  header .brand div {font-size:0}
+  header .brand small {display:block;font-size:10px}
+  header .identcloud {font-size:11px;gap:4px}
+  header .lookup {min-width:0;padding-inline:5px}
+  header .lookup>i {display:none}
+}
+@media(max-width:305px) {
+  header .brand {justify-self:start;width:max-content}
+  header .about #help {position:absolute;top:5px;right:122px}
+  header #settings {justify-self:end}
+  header #model {width:75px}
+  main #scale {width:158px}
+  main #credits {max-width:calc(100% - 172px)}
+  main #layer-panel:not([data-mode=hidden])~.map-keys {max-width:calc(100% - 82px);gap:2px}
+  main .map-keys #status {width:20px;min-width:0;font-size:0;line-height:0;min-height:26px;padding:0;flex:none}
+  main .map-keys #status::after {content:'i';font:italic 700 17px/26px Georgia,serif}
+  main .map-keys {display:flex;align-items:center;gap:2px}
+  main #scale .numbers {font-size:9px}
+  main #scale .numbers>div:last-child {transform:translateX(-73%)}
+  main #bmkg-layer,main #cyclone-layer {min-width:0;max-width:62px}
+  main #layer-panel #layers button,main #layer-panel #layer-menu {width:32px;height:32px;flex-basis:32px}
+  main #tools,main .map-keys {top:50px}
+  main #tools {max-height:calc(100% - 83px)}
+  main #bmkg-layer,main #cyclone-layer,main #cyclone-list {padding-inline:3px}
+  main #cyclone-list {min-width:20px}
+  main #cyclone-layer span {max-width:40px;line-height:1}
+  main #bmkg-layer span {max-width:36px;line-height:1;white-space:normal}
+}
+@media(min-width:651px) and (max-height:545px) {
+  main .map-keys {right:88px;max-width:calc(100% - 252px)}
+}
+@media(min-width:651px) and (max-height:810px) {
+  main #layer-panel:not([data-mode=hidden]) {max-height:calc(100% - 97px)}
+}
+@media(prefers-reduced-motion:reduce) {
+  #notice:not(.failed)::before {animation:none}
+  main #layer-panel #layers button {transition:none}
+}

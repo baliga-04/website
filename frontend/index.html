@@ -3,13 +3,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <link rel="stylesheet" href="cuaca/peringatan.css?v=3" />
-  <script defer src="cuaca/peringatan.js?v=jam1"></script>
+  <script defer src="cuaca/peringatan.js?v=itera3"></script>
   <title>Peta Cuaca Indonesia · ITERA</title>
   <link rel="icon" href="favicon.png" />
-  <link rel="stylesheet" href="cuaca/style.css?v=jam1" />
+  <link rel="preload" href="cuaca/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="cuaca/style.css?v=itera4" />
   <link rel="stylesheet" href="cuaca/siklon.css?v=jam1" />
   <link rel="stylesheet" href="cuaca/global.css?v=1" />
   <link rel="stylesheet" href="cuaca/atlas.css?v=2" />
+  <link rel="stylesheet" href="cuaca/navigasi.css?v=itera3" />
+  <link rel="stylesheet" href="cuaca/prakiraan.css?v=itera3" />
+  <link rel="stylesheet" href="cuaca/eksplorasi.css?v=1" />
   <body>
     <header>
       <div class="brand">
@@ -25,7 +29,10 @@
         <i data-icon="search"></i
         ><input
           id="search"
-          placeholder="Cari wilayah"
+          placeholder="Wilayah atau koordinat"
+          role="combobox"
+          aria-autocomplete="list"
+          title="Nama wilayah atau lintang, bujur. Contoh -5.3971, 105.2668"
           autocomplete="off"
           aria-label="Cari lokasi"
           aria-controls="hits"
@@ -47,7 +54,10 @@
           <i data-icon="info"></i>
         </button>
       </div>
-      <a class="identcloud" href="https://www.identcloud.my.id/" target="_blank" rel="noopener noreferrer"
+      <button type="button" id="settings" title="Preferensi peta" aria-label="Preferensi peta" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
+      </button>
+      <a class="identcloud" href="https://identcloud.my.id/" target="_blank" rel="noopener noreferrer"
         aria-label="IdentCloud, identifikasi awan dari foto (buka tab baru)" title="Identifikasi awan dari foto">
         <i data-icon="cloud" aria-hidden="true"></i>IdentCloud
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
@@ -65,7 +75,12 @@
         <div id="labels"></div>
         <div id="cyclone-markers" aria-label="Area pantauan JTWC"></div>
       </div>
-      <nav id="layers" aria-label="Parameter peta"></nav>
+      <div id="layer-panel" data-mode="compact">
+        <button id="layer-menu" aria-label="Perluas lapisan" title="Perluas lapisan" aria-controls="layers">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span>Lapisan</span>
+        </button>
+        <nav id="layers" aria-label="Parameter peta"></nav>
+      </div>
       <div id="tools">
         <div>
           <button id="plus" aria-label="Perbesar" title="Perbesar"><i data-icon="plus"></i></button
@@ -83,7 +98,7 @@
         <div id="warn-tip-body" aria-live="polite"></div>
         <button id="warn-more" aria-haspopup="dialog">Rincian BMKG →</button>
       </aside>
-      <div id="scale"></div>
+      <div id="scale" hidden></div>
       <div id="credits"></div>
       <div class="map-keys">
         <button id="status" title="Informasi siklus dan sumber"></button>
@@ -99,7 +114,7 @@
         <span id="cyclone-status" role="status" class="cyclone-sr"></span>
       </div>
       <div id="message" hidden role="status"></div>
-      <div id="notice">Memuat peta Indonesia…</div>
+      <div id="notice" role="status"><span>Memuat prakiraan…</span><button type="button" hidden>Coba lagi</button></div>
     </main>
     <section id="dock">
       <div class="timeline">
@@ -110,7 +125,11 @@
           <input type="range" aria-label="Waktu peta" min="0" max="23" value="4" id="time" />
           <div id="ticks"></div>
         </div>
-        <button id="extra" title="Bandingkan model, BMKG, ERA5 dan grafik">Detail</button
+        <button id="view-trend" aria-controls="trend" aria-pressed="false" title="Lihat tren harian">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18h18M3 13l6-6 5 5 7-8"/></svg>
+          <span>Tren</span>
+        </button>
+        <button id="extra" title="Bandingkan model, BMKG, ERA5 dan grafik" aria-label="Detail prakiraan dan perbandingan model">Detail</button
         ><button
           id="collapse"
           aria-expanded="true"
@@ -122,6 +141,7 @@
       </div>
       <div id="detail">
         <aside id="summary"></aside>
+        <section id="trend" aria-label="Tren parameter harian" hidden></section>
         <div id="keys"></div>
         <div
           id="table"
@@ -134,12 +154,14 @@
       <button id="close" aria-label="Tutup"><i data-icon="close"></i></button>
       <div id="dialog-body"></div>
     </dialog>
-    <script src="cuaca/core.js?v=jam1"></script>
-    <script src="cuaca/validasi.js?v=jam1"></script>
+    <script src="cuaca/core.js?v=itera3"></script>
+    <script src="cuaca/validasi.js?v=itera3"></script>
     <script src="cuaca/weather-tiles.js?v=jam1"></script>
-    <script src="cuaca/peta.js?v=atlas2"></script>
-    <script src="cuaca/wilayah.js?v=jam1"></script>
-    <script src="cuaca/panel.js?v=atlas1"></script>
-    <script defer src="cuaca/siklon.js?v=jam1"></script>
+    <script src="cuaca/peta.js?v=itera3"></script>
+    <script src="cuaca/wilayah.js?v=itera3"></script>
+    <script src="cuaca/preferensi.js?v=itera3"></script>
+    <script src="cuaca/eksplorasi.js?v=1"></script>
+    <script src="cuaca/panel.js?v=itera3"></script>
+    <script defer src="cuaca/siklon.js?v=itera3"></script>
   </body>
 </html>
