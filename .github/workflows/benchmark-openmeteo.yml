@@ -1,0 +1,69 @@
+name: Benchmark Open-Meteo GFS
+
+on:
+  push:
+    branches:
+      - benchmark/openmeteo
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Instal dependensi
+        run: |
+          python -m pip install --no-cache-dir \
+            -r backend/requirements-rolling.txt scipy
+
+      - name: Pengujian GFS global dan regional 7 hari
+        run: |
+          time python benchmark_openmeteo.py \
+            --mode full --workers 24
+
+      - name: Ringkasan hasil benchmark
+        run: |
+          python - <<'PY'
+          import json
+          import os
+
+          with open("benchmark-results/result-full.json") as f:
+              d = json.load(f)
+
+          assert d["complete"]
+
+          hasil = f"""
+          ## Hasil Benchmark Open-Meteo
+          - Siklus model: {d['reference']}
+          - Frame global: {d['global_count_expected']}
+          - Frame regional: {d['regional_count']}
+          - Data global: {d['global_bytes']/1e6:.2f} MB
+          - Data regional: {d['regional_bytes']/1e6:.2f} MB
+          - Transfer sumber: {d['transfer_bytes']/1e9:.2f} GB
+          - Durasi: {d['elapsed_seconds']:.2f} detik
+          - Validasi: LULUS
+          """
+
+          print(hasil)
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(hasil)
+          PY
+
+      - name: Simpan laporan benchmark
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: hasil-benchmark-openmeteo
+          path: benchmark-results/
+          retention-days: 1
+          if-no-files-found: warn
