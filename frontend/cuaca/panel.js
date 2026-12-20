@@ -708,6 +708,31 @@ function updateClock() {
   }
   el.title = 'Jam perangkat · ' + deviceZone
 }
+function openObservation() {
+  const params = new URLSearchParams(location.hash.slice(1))
+  if (!params.has('lat') && !params.has('lon')) return
+  const x = params.get('lon'), y = params.get('lat')
+  const at = params.get('at'), key = params.get('layer') || 'cloud'
+  const numeric = /^-?\d{1,3}(?:\.\d{1,12})?$/
+  const point = numeric.test(y) && numeric.test(x) && parseCoordinates(y + ', ' + x)
+  const timestamp = at ? Date.parse(at) : Date.now()
+  if (!point || point.error || !['cloud','rain','wind'].includes(key) ||
+      (at && (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== at))) {
+    toast('Tautan pengamatan tidak valid. Periksa koordinat, waktu dan lapisan.')
+    return
+  }
+  // Jangan tinggalkan koordinat jurnal di bilah alamat setelah tautan dipakai.
+  history.replaceState(history.state, '', location.pathname + location.search)
+  preferPoint = false
+  if (point.world && !worldMode()) changeModel('world')
+  layer = layers.findIndex(item => item[3] === key)
+  choose(point)
+  go(nearest(timestamp), !at)
+  const outside = timestamp < times[0] || timestamp > times.at(-1)
+  const state = outside ? 'Waktu foto di luar rentang prakiraan.' :
+    at && timestamp !== times[step] ? 'Jam model terdekat dengan foto.' : 'Lokasi dari IdentCloud.'
+  toast(state + ' Peta ' + stamp(times[step]) + '.')
+}
 function init() {
   setupForecast()
   window.mapPrefs?.restore()
@@ -720,8 +745,15 @@ function init() {
   play(false)
   refreshRows()
   loadMap(true)
-  outlines().catch(() => toast('Batas wilayah belum termuat.'))
-  setupSearch().catch(() => toast('Daftar wilayah belum termuat.'))
+  const firstChoice = choiceRev
+  const startHash = location.hash
+  Promise.all([
+    outlines().catch(() => toast('Batas wilayah belum termuat.')),
+    setupSearch().catch(() => toast('Daftar wilayah belum termuat.')),
+  ]).then(() => {
+    if (startHash && location.hash === startHash && firstChoice === choiceRev) openObservation()
+  })
+  window.addEventListener('hashchange',openObservation)
   $('table').onclick = (e) => {
     const c = e.target.closest('.slot')
     if (c) go(+c.dataset.t)
