@@ -1,0 +1,45 @@
+name: Benchmark kompresi tiga model
+on:
+  push:
+    branches: ['benchmark/kompresi']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: kompresi-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Instal dependensi benchmark
+        run: python -m pip install --no-cache-dir -r backend/requirements-rolling.txt -r backend/requirements-global.txt zstandard==0.25.0
+      - name: Uji codec dan cakupan (sintetis)
+        run: |
+          python -m unittest discover -s tests -p test_benchmark_ecmwf.py -v
+          python -m unittest discover -s tests -p test_benchmark_compression.py -v
+      - name: Benchmark aktual 7 hari
+        timeout-minutes: 44
+        run: python -u -m backend.benchmark_compression --output _compression_report --workers 4
+      - name: Ringkasan hasil
+        if: always()
+        run: |
+          if [ -f _compression_report/summary.md ]; then
+            cat _compression_report/summary.md | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Laporan belum tersedia, periksa log.' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-kompresi-report
+          path: _compression_report/
+          retention-days: 1
+          if-no-files-found: warn
