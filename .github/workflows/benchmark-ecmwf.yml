@@ -3,6 +3,12 @@ on:
   push:
     branches: ['benchmark/ecmwf']
   workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Cakupan benchmark (regional saja atau semua)'
+        type: choice
+        options: [regional, all]
+        default: regional
 permissions:
   contents: read
 concurrency:
@@ -24,7 +30,14 @@ jobs:
       - name: Uji codec dan kalender (sintetis)
         run: python -m unittest discover -s tests -p test_benchmark_ecmwf.py -v
       - name: Benchmark aktual ECMWF 7 hari
-        run: python -u -m backend.benchmark_ecmwf --output _ecmwf_report
+        env:
+          BENCHMARK_SCOPE: ${{ inputs.scope || 'regional' }}
+        run: |
+          if [ "$BENCHMARK_SCOPE" = "all" ]; then
+            python -u -m backend.benchmark_ecmwf --output _ecmwf_report
+          else
+            python -u -m backend.benchmark_ecmwf --output _ecmwf_report --regional-only
+          fi
       - name: Ringkasan hasil benchmark
         if: always()
         run: |

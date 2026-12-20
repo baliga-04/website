@@ -1,4 +1,8 @@
 import unittest
+from unittest.mock import patch
+import tempfile
+from pathlib import Path
+import json
 from datetime import datetime,timezone
 import numpy as np
 from backend import benchmark_ecmwf as b
@@ -46,6 +50,49 @@ class BenchmarkTests(unittest.TestCase):
         self.assertGreater(out['gzip'],0);self.assertGreater(out['delta_shuffle'],0)
         a[0,0,0,-1]+=5
         with self.assertRaises(ValueError):b.measure_day(a)
+    def test_optional_missing_is_not_zero(self):
+        a=np.array([[np.nan,0,-48,12]],dtype='f4')
+        encoded,qc=b.quant_field('convective_inhibition',a)
+        np.testing.assert_array_equal(encoded,[[-32768,0,-48,12]])
+        self.assertEqual(qc['sourceNaN'],1)
+        self.assertEqual(qc['encodedMissing'],1)
+        np.testing.assert_array_equal(b.unpack_alt(b.pack_alt(encoded),encoded.shape),encoded)
+        with self.assertRaises(ValueError):b.quant_field('temperature_2m',a)
+        with self.assertRaises(ValueError):b.quant_field('convective_inhibition',np.array([np.inf]))
+        with self.assertRaises(ValueError):b.quant_field('convective_inhibition',np.array([np.nan,6000]))
+    def test_optional_empty_frame_and_coverage(self):
+        f='convective_inhibition'
+        a,q=b.quant_field(f,np.full((2,2),np.nan,dtype='f4'))
+        self.assertTrue((a==-32768).all())
+        _,q2=b.quant_field(f,np.array([[np.nan,0],[-30,0]],dtype='f4'))
+        info=b.optional_coverage([{'qc':{f:q}},{'qc':{f:q2}}],{f:[f]})[f]
+        self.assertEqual(info['coverage'],3/8)
+        self.assertEqual(info['allMissingFrames'],1)
+        self.assertEqual(info['sourceNaN'],5)
+        a,q=b.quant_field('cape',np.array([np.nan,-6],dtype='f4'))
+        self.assertTrue((a==-32768).all())
+        self.assertEqual(q['encodedMissing'],2)
+    def test_regional_only_does_not_download_globals(self):
+        now=int(datetime(2026,12,20,3,tzinfo=timezone.utc).timestamp())
+        ref=now//(6*b.H)*(6*b.H)
+        def meta(d):
+            if d=='ecmwf_ifs01':raise ValueError('404')
+            return dict(domain=d,reference=ref,variables=b.CORE+b.OPTIONAL,
+                        valid_times=list(range(ref,ref+7*b.D,b.H)))
+        result=dict(status='ok',domain='ecmwf_ifs',reference=b.iso(ref),fields=b.CORE,
+                    missing=b.OPTIONAL,frame_count=57,gzip_bytes=1,lossless_bytes=1,
+                    transfer_bytes=1,elapsed_seconds=1)
+        with tempfile.TemporaryDirectory() as temp, patch.object(b,'get_meta',side_effect=meta), \
+            patch.object(b,'benchmark',return_value=result) as bench, \
+            patch('sys.argv',['benchmark','--regional-only','--now',str(now),'--output',temp]), \
+            patch('builtins.print'):
+            self.assertEqual(b.main(),0)
+            bench.assert_called_once()
+            self.assertEqual(bench.call_args.args[0]['domain'],'ecmwf_ifs')
+            self.assertTrue(bench.call_args.args[2])
+            report=json.loads((Path(temp)/'benchmark.json').read_text())
+            self.assertNotIn('IFS global',report['scenarios'])
+            self.assertIn('lintas run', (Path(temp)/'summary.md').read_text())
     def test_no_false_success(self):
         report={'reference_utc':'test','audit':{},'scenarios':{'IFS global':{'status':'failed','error':'missing'}}}
         self.assertIn('belum dapat disimpulkan',b.summary(report))

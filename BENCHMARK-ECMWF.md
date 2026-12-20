@@ -54,3 +54,19 @@ dan diverifikasi lewat decode roundtrip. Workflow tidak memanggil deploy Pages.
   Jika data high-res tidak terbit/siklus tidak sinkron, jangan mengubah resolusi secara paksa.
 - Sumber data: https://github.com/open-meteo/open-data (CC BY 4.0), ECMWF IFS/AIFS.
 - Dokumen ECMWF: https://www.ecmwf.int/en/forecasts/datasets/open-data
+
+
+## Uji ulang setelah run 50582279504
+
+Benchmark global telah sukses; IFS 0,25° 335,09 MB (gzip), AIFS 0,25°
+136,66 MB (gzip) / 127,37 MB (codec alternatif). Kandidat `ecmwf_ifs01`
+mengembalikan 404; `ecmwf_ifs` tersedia tetapi ada NaN CIN.
+NaN di CAPE/CIN opsional dikodekan sebagai sentinel -32768, bukan nol.
+Statistik cakupan, jumlah NaN dan jumlah frame kosong dilaporkan.
+Infinity serta NaN parameter inti tetap menggagalkan benchmark.
+
+Push berikutnya hanya menguji IFS regional (global diaudit metadata).
+Untuk benchmark lengkap, jalankan workflow_dispatch dengan scope=all
+jika workflow sudah tersedia untuk dispatch, atau jalankan modul tanpa
+`--regional-only`. Hasil regional dibandingkan dengan pengukuran global
+run lama secara eksplisit, bukan dianggap sebagai satu snapshot aktual.

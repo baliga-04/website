@@ -137,7 +137,8 @@ def read_object(domain,cycle,valid,fields,regional):
                 c=root.get_child_by_name(f)
                 if c is None:raise ValueError(f'{domain} {iso(valid)} parameter {f} tidak ada')
                 shapes[f]=list(c.shape);out[f]=subset(c,regional)
-                if not np.isfinite(out[f]).all():raise ValueError(f'{f}: nilai bukan finite')
+                if np.isinf(out[f]).any() or (f not in OPTIONAL and np.isnan(out[f]).any()):
+                    raise ValueError(f'{domain} {iso(valid)} {f}: nilai bukan finite')
     return out,counts,shapes
 
 
@@ -150,6 +151,46 @@ def derived(name,values):
         t,td=values
         return 100*np.exp(17.625*td/(243.04+td)-17.625*t/(243.04+t))
     raise ValueError(name)
+
+
+def quant_field(f,a):
+    """Preserve missing optional diagnostics; never replace them with physical zero."""
+    a=np.asarray(a)
+    if f not in OPTIONAL:
+        return g.quant(f,a)
+    if np.isinf(a).any():
+        raise ValueError(f'{f}: infinity pada sumber')
+    missing=np.isnan(a)
+    good=~missing
+    q=np.full(a.shape,-32768,dtype='<i2')
+    if good.any():
+        v=a[good]
+        # CAPE values below QC tolerance are already masked by the production quantizer.
+        # An entirely masked optional frame is allowed and counted, not invented.
+        if f=='cape' and (v<-5).all():
+            spec=r.FIELD_SPECS[f]
+            if v.min()<spec['lo'] or v.max()>spec['hi']:
+                raise ValueError(f'{f}: nilai di luar rentang')
+            stat=dict(min=float(v.min()),max=float(v.max()),masked=int(v.size),roundedToZero=0)
+        else:
+            q[good],stat=g.quant(f,v)
+    else:
+        stat=dict(min=None,max=None)
+    stat.update(sourceNaN=int(missing.sum()),encodedMissing=int((q==-32768).sum()),points=int(q.size))
+    return q,stat
+
+
+def optional_coverage(stats,plan):
+    result={}
+    for f in OPTIONAL:
+        if f not in plan:continue
+        qc=[x['qc'][f] for x in stats]
+        points=sum(x['points'] for x in qc)
+        invalid=sum(x['encodedMissing'] for x in qc)
+        result[f]=dict(points=points,sourceNaN=sum(x['sourceNaN'] for x in qc),
+                       encodedMissing=invalid,coverage=(points-invalid)/points,
+                       allMissingFrames=sum(x['encodedMissing']==x['points'] for x in qc))
+    return result
 
 
 def frame(meta,ref,valid,regional,plan):
@@ -169,7 +210,7 @@ def frame(meta,ref,valid,regional,plan):
         if f in acc and len(data)>1:a=g.aggregate(f,[x[f] for x in data])
         else:a=derived(f,[data[-1][x] for x in raw])
         # Same physical QC and quantisation as GFS production.
-        q,stat=g.quant(f,a);output.append(q);qc[f]=stat
+        q,stat=quant_field(f,a);output.append(q);qc[f]=stat
     out=np.stack(output)
     if out.shape[1:]!=(REGION_SHAPE if regional else GLOBAL_SHAPE):raise ValueError('Bentuk frame tidak sesuai')
     if not regional and not np.array_equal(out[...,0],out[...,-1]):raise ValueError('Dateline tidak kontinu')
@@ -244,16 +285,19 @@ def benchmark(meta,now,regional=False,ref=None,workers=4):
             trans=sum(x['transfer']['bytes'] for x in stats[-len(tt):])
             print(f'{domain} hari/grup {i//hard+1}: {len(tt)} frame, {trans/1e6:.2f} MB transfer, {download:.1f}s'+(f", gzip {days[-1]['gzip']/1e6:.2f} MB, lossless {days[-1]['delta_shuffle']/1e6:.2f} MB" if not regional else ''),flush=True)
     if regional:m=measure(np.concatenate(reg,axis=1));days=[m]
-    result=dict(status='ok',domain=domain,regional=regional,reference=iso(ref),frame_count=len(times),step_hours=step,fields=list(plan),missing=missing,field_plan=plan,
+    result=dict(status='ok',domain=domain,regional=regional,reference=iso(ref),frame_count=len(times),step_hours=step,fields=list(plan),missing=missing,field_plan=plan,optional_coverage=optional_coverage(stats,plan),
                 gzip_bytes=sum(x['gzip'] for x in days),lossless_bytes=sum(x['delta_shuffle'] for x in days),tile_days=0 if regional else sum(x['tiles'] for x in days),
                 transfer_bytes=sum(x['transfer']['bytes'] for x in stats),get_requests=sum(x['transfer']['get'] for x in stats),head_requests=sum(x['transfer']['head'] for x in stats),
                 elapsed_seconds=time.monotonic()-start,codec_seconds={k:sum(x[k] for x in days) for k in ('gzip_seconds','delta_seconds')},days=days,frames=stats)
+    for f,q in result['optional_coverage'].items():
+        print(f"QC {domain} {f}: valid {100*q['coverage']:.2f}%; NaN {q['sourceNaN']}/{q['points']}; frame kosong {q['allMissingFrames']}/{len(times)}",flush=True)
     print(f"RESULT {domain} regional={regional}: {result['frame_count']} frame | gzip {result['gzip_bytes']/1e6:.2f} MB | lossless {result['lossless_bytes']/1e6:.2f} MB | transfer {result['transfer_bytes']/1e9:.3f} GB | {result['elapsed_seconds']:.1f}s",flush=True)
     return result
 
 
 def summary(report):
-    lines=['# Benchmark ECMWF IFS dan AIFS','',f"Waktu acuan: {report['reference_utc']}; mode: pengujian aktual OM, bukan deployment.",'',
+    mode='regional saja, global hanya audit metadata' if report.get('regional_only') else 'semua skenario'
+    lines=['# Benchmark ECMWF IFS dan AIFS','',f"Waktu acuan: {report['reference_utc']}; mode: {mode}; pengujian aktual OM, bukan deployment.",'',
            '| Skenario | Status | Frame | Gzip MB | Lossless MB | Transfer GB | Durasi (detik) |','|---|---|---:|---:|---:|---:|---:|']
     for name,x in report['scenarios'].items():
         if name.startswith('IFS regional ecmwf_') and x['status']=='ok':continue
@@ -263,6 +307,10 @@ def summary(report):
         if name.startswith('IFS regional ecmwf_') and x['status']=='ok':continue
         if x['status']=='ok':lines.append(f"- {name}: siklus {x['reference']}; parameter: {', '.join(x['fields'])}; tidak tersedia: {', '.join(x['missing']) or '—'}.")
         else:lines.append(f"- {name}: {x.get('error','—')}")
+    for name,x in report['scenarios'].items():
+        if name.startswith('IFS regional ecmwf_') and x['status']=='ok':continue
+        for f,q in x.get('optional_coverage',{}).items():
+            lines.append(f"- QC {name} {f}: valid {100*q['coverage']:.2f}%; NaN sumber {q['sourceNaN']}/{q['points']}; frame seluruhnya kosong {q['allMissingFrames']}/{x['frame_count']}. Sentinel -32768 = tidak tersedia, bukan 0.")
     for d,x in report['audit'].items():
         lines.append(f"- Audit {d}: {x.get('error') or ('siklus '+iso(x['reference'])+'; '+str(len(x['variables']))+' variabel')}")
     names=['IFS global','AIFS global','IFS regional']
@@ -272,6 +320,18 @@ def summary(report):
         for label,k in [('gzip','gzip_bytes'),('codec lossless','lossless_bytes')]:
             estimate=BASELINE+sum(x[k] for x in items)
             lines.append(f"- {label}: {estimate/1e6:.2f} MB; {'DALAM BATAS' if estimate<=CAP else 'MELAMPAUI BATAS'}. Tidak mengurangi paket ECMWF regional lama sehingga konservatif.")
+    elif report.get('regional_only') and report['scenarios'].get('IFS regional',{}).get('status')=='ok':
+        x=report['scenarios']['IFS regional']
+        # Actual measurements from run 50582279504; not from this run.
+        lines+=['','## Anggaran perkiraan dengan hasil global benchmark sebelumnya',
+                '- Global sebelumnya (run 50582279504; siklus 2026-12-19T18:00Z): IFS gzip 335.09 MB / alternatif 350.29 MB; AIFS gzip 136.66 MB / alternatif 127.37 MB.',
+                '- Ini perbandingan lintas run, bukan snapshot gabungan terverifikasi.']
+        for label,global_mb in [('gzip',335.09+136.66),('codec terbaik terukur',335.09+127.37)]:
+            regional=x['gzip_bytes'] if label=='gzip' else min(x['gzip_bytes'],x['lossless_bytes'])
+            estimate=BASELINE+global_mb*1e6+regional
+            minimum=GFS_GLOBAL+GFS_REGION+global_mb*1e6+regional
+            lines.append(f"- {label}: {minimum/1e6:.2f} MB data numerik saja; {estimate/1e6:.2f} MB konservatif (termasuk paket regional ECMWF lama); batas {CAP/1e6:.0f} MB.")
+
     else:lines+=['','## Anggaran: belum dapat disimpulkan karena ada skenario yang tidak lengkap.']
     lines += ['','AIFS regional memakai tile global 0.25°, tidak ada paket duplikat. Interval AIFS tetap 6 jam; tidak menciptakan hujan 3 jam.',
               'Global mencakup tujuh tanggal UTC, regional IFS tujuh tanggal lokal; tambahan frame batas zona waktu global saat tampilan lokal perlu dihitung saat implementasi.',
@@ -282,9 +342,10 @@ def summary(report):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--output',type=Path,default=Path('_ecmwf_report'));p.add_argument('--now',type=int,default=int(time.time()));p.add_argument('--workers',type=int,default=4)
+    p.add_argument('--regional-only',action='store_true',help='Ulangi hanya IFS regional; global diaudit tanpa unduh frame')
     args=p.parse_args(); args.output.mkdir(parents=True,exist_ok=True)
     if not 1<=args.workers<=8:p.error('workers harus 1..8')
-    report=dict(reference_utc=iso(args.now),audit={},scenarios={})
+    report=dict(reference_utc=iso(args.now),audit={},scenarios={},regional_only=args.regional_only)
     def save():
         (args.output/'benchmark.json').write_text(json.dumps(report,ensure_ascii=False,indent=2));(args.output/'summary.md').write_text(summary(report))
     for d in (IFS,AIFS,*HIGH):
@@ -311,11 +372,17 @@ def main():
             try:field_plan(m);check_forecast(m,candidate,window(args.now,3,True));check_forecast(global_meta,candidate,window(args.now,3))
             except ValueError:continue
             common_ref=candidate;break
-    global_ifs=run('IFS global',IFS,ref=common_ref);run('AIFS global',AIFS)
-    if global_ifs['status']!='ok' and common_ref is not None and common_ref!=global_meta.get('reference'):
-        report['scenarios']['IFS global common run']=global_ifs;save();global_ifs=run('IFS global',IFS)
-    if global_ifs['status']=='ok':
-        ref=epoch(global_ifs['reference'])
+    if args.regional_only:
+        # The prior global run is already measured; do not fetch it again.
+        # Match metadata to a high-resolution candidate before testing the regional fields.
+        print('MODE regional-only; global tidak diunduh ulang',flush=True)
+        ref=common_ref
+    else:
+        global_ifs=run('IFS global',IFS,ref=common_ref);run('AIFS global',AIFS)
+        if global_ifs['status']!='ok' and common_ref is not None and common_ref!=global_meta.get('reference'):
+            report['scenarios']['IFS global common run']=global_ifs;save();global_ifs=run('IFS global',IFS)
+        ref=epoch(global_ifs['reference']) if global_ifs['status']=='ok' else None
+    if ref is not None:
         for d in HIGH:
             # Never read a future/non-existing regional reference.
             m=report['audit'][d]
@@ -326,6 +393,7 @@ def main():
     if 'IFS regional' not in report['scenarios']:report['scenarios']['IFS regional']={'status':'unavailable','error':'Tidak ditemukan grid resolusi tinggi yang lengkap dan satu siklus. Lihat audit kandidat.'}
     save();print(summary(report),flush=True)
     # Missing regional/global is a real failure; size over budget is an informative finding.
-    return 0 if all(report['scenarios'][k]['status']=='ok' for k in ('IFS global','AIFS global','IFS regional')) else 1
+    required=('IFS regional',) if args.regional_only else ('IFS global','AIFS global','IFS regional')
+    return 0 if all(report['scenarios'][k]['status']=='ok' for k in required) else 1
 
 if __name__=='__main__':raise SystemExit(main())
