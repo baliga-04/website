@@ -43,7 +43,7 @@ const valueText = (v) => {
 }
 function hasLayer(i) {
   const name = layers[i][6]
-  if (worldMode()) return name==='wind'||WORLD_FIELDS.includes(name)
+  if (worldMode()) return name==='wind'||(grid?.meta.fields||fieldsFor(worldModel)).includes(name)
   if (!grid || grid.key !== model) return true
   if (name === 'wind') return fieldIndex('wind_u_component_10m') >= 0 && fieldIndex('wind_v_component_10m') >= 0
   return fieldIndex(name) >= 0
@@ -382,14 +382,14 @@ function paint() {
   $('labels').innerHTML = html
   window.cycloneLayer?.draw()
   $('plus').disabled = z >= 45
-  $('minus').disabled = model!=='gfs' && z <= 1
+  $('minus').disabled = (multi?worldMode():model!=='gfs') && z <= 1
   scheduleWeatherTiles()
 }
 function zoom(f, x = w / 2, y = h / 2) {
   if(f<1&&z<=1&&!worldMode()){
     // IFS/AIFS hanya regional. Jangan ganti model diam-diam saat zoom.
     // GFS melanjutkan ke dunia tanpa melompat ke skala seluruh bumi.
-    if(model==='gfs')changeModel('world',!cycloneView?{view:{lon,lat,scale:k*f}}:null)
+    if(multi||model==='gfs')changeModel('world',!cycloneView?{view:{lon,lat,scale:k*f}}:null)
     return
   }
   if(worldMode()) regionalZoomRequested=f>1
@@ -533,12 +533,12 @@ function mapEvents() {
   $('center').onclick = locateDevice
   $('center').insertAdjacentHTML(
     'afterend',
-    '<button id="national" title="Seluruh Indonesia" aria-label="Seluruh Indonesia">ID</button><button id="world-view" aria-label="Seluruh dunia (GFS)" title="Seluruh dunia (GFS)" aria-pressed="false">🌐</button>',
+    '<button id="national" title="Seluruh Indonesia" aria-label="Seluruh Indonesia">ID</button><button id="world-view" aria-label="Seluruh dunia" title="Seluruh dunia" aria-pressed="false">🌐</button>',
   )
   $('national').onclick = () => {
     finishLocation()
     window.bmkgNowcast?.clearFocus()
-    if(worldMode())changeModel('gfs')
+    if(worldMode())changeModel(worldModel)
     focusMap(true)
   }
   $('world-view').onclick=()=>{if(!worldMode())changeModel('world');else focusMap(true)}

@@ -165,6 +165,8 @@ function glyph(c, h, description) {
 const H = 3600000,
   D = 24 * H,
   rad = Math.PI / 180
+const multi=globalThis.multiWeather===true
+let worldModel="gfs"
 const MODELS = { gfs: 'GFS', ifs: 'ECMWF IFS', aifs: 'ECMWF AIFS', world: 'GFS' }
 const REGIONAL_MODELS = ['gfs','ifs','aifs']
 const SOURCE = { gfs: 'gfs_global', ifs: 'ecmwf_ifs025', aifs: 'ecmwf_aifs025_single' }
@@ -184,9 +186,9 @@ const GFS_DOMAINS=Object.fromEntries(WORLD_FIELDS.map(f=>[f,['pressure_msl','cap
 const WORLD = {west:-180,south:-90,east:180,north:90,nx:361,ny:181,res:1}
 const NATIONAL = {west:W,south:S,east:E,north:T,nx,ny,res:.25}
 const REGIONAL_FINE={west:90,south:-16,east:146.03,north:12.08,nx:432,ny:217,res:.13}
-const shapeOf=(key,meta)=>key==='world'?WORLD:key==='gfs'&&meta?.resolution===.13?REGIONAL_FINE:NATIONAL
+const shapeOf=(key,meta)=>key==='world'?WORLD:key==='ifs'&&meta?.resolution===.1?{...NATIONAL,nx:561,ny:281,res:.1}:key==='gfs'&&meta?.resolution===.13?REGIONAL_FINE:NATIONAL
 const dataShape=d=>d?.shape||shapeOf(d?.key,d?.meta)
-const resolutionText=res=>res===.13?'0,13°':res===.25?'0,25°':'1°'
+const resolutionText=res=>res===.1?'0,10°':res===.13?'0,13°':res===.25?'0,25°':'1°'
 const sameDomains=m=>m&&WORLD_FIELDS.every(f=>m[f]===GFS_DOMAINS[f])&&Object.keys(m).length===WORLD_FIELDS.length
 const plannedCycle=(t,run)=>Math.min(run,Math.floor((t-1)/21600)*21600)
 const fineMeta=c=>c?.width===432&&c.height===217&&c.resolution===.13&&String(c.bounds)==='90,-16,146.03,12.08'&&c.source==='Open-Meteo GFS'&&c.method===GFS_METHOD&&sameDomains(c.domains)&&Array.isArray(c.cycles)&&c.cycles.length===c.count&&c.cycles.every((v,i)=>v===plannedCycle(c.first+i*10800,c.run))
@@ -216,7 +218,7 @@ let times = [],
   gridRev = 0
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';')
 const zone = () => worldMode() ? 'UTC' : ZONES[selected.offset],
-  interval = (m = model) => (m === 'aifs' ? 6 : 3)
+  interval = (m = model) => ((m==='world'?worldModel:m) === 'aifs' ? 6 : 3)
 const timeOffset = () => worldMode() ? 0 : selected.offset
 const shift = (t) => new Date(t + timeOffset() * H)
 const day = (t) =>
@@ -246,6 +248,10 @@ async function catalog() {
   for (const base of local ? ['rolling-data/', remote] : ['rolling-data/']) {
     try {
       const info = await getJSON(base + 'index.json', 15000)
+      if(multi){
+        if(info.version!==5||!REGIONAL_MODELS.every(m=>checkMulti(m,info.models[m],info.built,false)))throw Error('Snapshot regional rusak')
+        return {base,info}
+      }
       if (
         ![3,4].includes(info.version) ||
         info.width !== nx ||
@@ -280,6 +286,12 @@ function validWorldMeta(c) {
       Array.isArray(d.hashes) && d.hashes.length===288 && d.hashes.every(hash))
 }
 async function worldCatalog() {
+  if(multi){
+    const m=worldModel,base='global-data/'+m+'/'
+    const info=await getJSON(base+'index.json')
+    if(!checkMulti(m,info,info.built,true))throw Error('Katalog global rusak')
+    return {info,base}
+  }
   const bases=local?['global-data/','https://baliga-04.github.io/website/global-data/']:['global-data/']
   for(const base of bases) try {
     const info=await getJSON(base+'index.json',15000)
@@ -299,7 +311,8 @@ async function fetchGrid(m, meta, base) {
     ).join('')
     if (hash !== meta.sha256) throw Error('Checksum grid tidak cocok')
   }
-  const buf = await new Response(
+  const shape=shapeOf(m,meta)
+  const buf = meta.codec ? await unpackWeather(bytes,[meta.fields.length,meta.count,shape.ny,shape.nx]) : await new Response(
     new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
   ).arrayBuffer()
   const g=shapeOf(m,meta)
@@ -358,7 +371,7 @@ function fromGrid(p, t, data = grid) {
     at('cape'),
     at('convective_inhibition'),
   ]
-  if(data.key==='world'||data.key==='worldTile'||data.key==='worldOverview'||data.key==='gfs') row.resolution=dataShape(data).res
+  if(multi||data.key==='world'||data.key==='worldTile'||data.key==='worldOverview'||data.key==='gfs') row.resolution=dataShape(data).res
   return row
 }
 function period() {
@@ -494,4 +507,46 @@ async function loadMap(update = false) {
     )
   }
   refreshRows()
+}
+
+let unpacker, unpackId=0
+const unpackJobs=new Map()
+function unpackWeather(blob,shape){
+  return new Promise((resolve,reject)=>{
+    if(!unpacker){
+      unpacker=new Worker('cuaca/decode-worker.js?v=1')
+      unpacker.onmessage=({data:{id,buf,error}})=>{
+        const job=unpackJobs.get(id)
+        if(!job)return
+        unpackJobs.delete(id)
+        error?job.reject(Error(error)):job.resolve(buf)
+      }
+      unpacker.onerror=()=>{
+        unpacker.terminate();unpacker=null
+        for(const job of unpackJobs.values())job.reject(Error('Decoder gagal'))
+        unpackJobs.clear()
+      }
+    }
+    const id=++unpackId
+    unpackJobs.set(id,{resolve,reject})
+    unpacker.postMessage({id,blob,shape},[blob])
+  })
+}
+function checkMulti(m,c,built,global){
+  const expected=fieldsFor(m),hash=x=>/^[a-f0-9]{64}$/.test(x)
+  if(!c||c.codec!=='zstd-adaptive'||c.model!==m||c.built!==built||
+    ![built,c.run,c.first,c.count,c.cycleEnd].every(Number.isSafeInteger)||
+    c.run>built||built-c.run>=108000||c.step!==interval(m)||c.missing!==-32768||
+    c.count<168/c.step||c.count>192/c.step||c.cycles?.length!==c.count||
+    c.cycleEnd!==c.first+c.count*c.step*3600||
+    !Array.isArray(c.fields)||String(c.fields.slice(0,8))!==String(expected.slice(0,8))||
+    !c.fields.every((f,i)=>WORLD_FIELDS.includes(f)&&c.fields.indexOf(f)===i))return false
+  if(!global)return c.resolution===({gfs:.13,ifs:.1,aifs:.25})[m]&&hash(c.sha256)&&c.file===m+'-'+c.sha256.slice(0,16)+'.bin'
+  let t=c.first
+  for(const d of c.days){
+    if(d.first!==t||!Number.isInteger(d.count)||d.count<1||d.count>24/c.step||
+       !hash(d.overview)||d.hashes.length!==288||!d.hashes.every(hash))return false
+    t+=d.count*c.step*3600
+  }
+  return t===c.cycleEnd&&c.resolution===.25
 }

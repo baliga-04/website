@@ -1,7 +1,7 @@
 name: Perbarui data
 on:
   push:
-    branches: [main, 'perbaikan/presisi-cuaca', 'perbaikan/tahap-1', 'fitur/weather-tiles', 'fitur/gfs-openmeteo', 'perbaikan/zoom-gfs', 'perbaikan/gfs-terpadu']
+    branches: [main, 'fitur/multimodel-terpadu', 'perbaikan/presisi-cuaca', 'perbaikan/tahap-1', 'fitur/weather-tiles', 'fitur/gfs-openmeteo', 'perbaikan/zoom-gfs', 'perbaikan/gfs-terpadu']
   schedule:
     - cron: "15 5,11,17,23 * * *"
   workflow_dispatch:
@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
 
-# Cabang fitur hanya menguji. Data cuaca tidak masuk Git. Artifact historis kedaluwarsa satu hari dan tidak diterbitkan.
+# Cabang fitur hanya menguji. Data cuaca tidak masuk Git. Paket pratinjau bersifat opsional.
 permissions:
   contents: read
   actions: read
@@ -47,58 +47,11 @@ jobs:
           python -m unittest discover -s tests -p test_global_browser.py -v
           python -m unittest discover -s tests -p test_peringatan.py -v
           python -m unittest discover -s tests -p test_siklon_browser.py -v
-      - name: Tetapkan waktu acuan UTC
-        run: echo "BUILD_NOW=$(date +%s)" >> "$GITHUB_ENV"
-      - name: Ambil cache historis dari run sukses sebelumnya
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          run=$(gh run list --workflow perbarui-data.yml --branch "$GITHUB_REF_NAME" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty') || run=""
-          if [ -n "$run" ]; then
-            gh run download "$run" --name gfs-history-v1 --dir _gfs_prior || rm -rf _gfs_prior
-          fi
-      - name: Susun snapshot GFS Open-Meteo global dan regional, IFS dan AIFS
-        timeout-minutes: 40
-        run: time python -m backend.global_grid --now "$BUILD_NOW" --prior _gfs_prior --history _gfs_history
-      - name: Validasi snapshot dan batas ukuran
-        run: |
-          python -m backend.global_grid --verify
-          python - <<'PYVERIFY'
-          import json, os
-          from pathlib import Path
-          root=Path('_site')
-          regional=json.loads((root/'rolling-data/index.json').read_text())
-          world=json.loads((root/'global-data/index.json').read_text())
-          assert regional['built']==world['built']==int(os.environ['BUILD_NOW'])
-          assert regional['models']['gfs']['run']==world['run']
-          size=sum(p.stat().st_size for p in root.rglob('*') if p.is_file())
-          global_size=sum(p.stat().st_size for p in (root/'global-data').rglob('*') if p.is_file())
-          history_size=sum(p.stat().st_size for p in Path('_gfs_history').rglob('*') if p.is_file())
-          assert size<=755_000_000, f'Paket terlalu besar: {size}'
-          summary=f"""### Validasi GFS Open-Meteo
-          - Frame global: {world['count']}
-          - Frame regional: {regional['models']['gfs']['count']}
-          - Tile-hari: {sum(len(d['hashes']) for d in world['days'])}
-          - Data global: {global_size/1e6:.2f} MB
-          - Data regional GFS: {(root/'rolling-data'/regional['models']['gfs']['file']).stat().st_size/1e6:.2f} MB
-          - Seluruh situs: {size/1e6:.2f} MB
-          - Transfer sumber GFS: {world['transferBytes']/1e9:.3f} GB
-          - Hari historis digunakan ulang: {world['historyDaysReused']}
-          - Cache historis: {history_size/1e6:.2f} MB
-          - Verifikasi: lulus
-          """
-          print(summary)
-          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(summary)
-          PYVERIFY
-      - name: Uji browser snapshot aktual
-        run: python -m unittest discover -s tests -p test_openmeteo_snapshot_browser.py -v
-      - uses: actions/upload-artifact@v7
-        with:
-          name: gfs-history-v1
-          path: _gfs_history
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
+      - name: Susun dan verifikasi GFS, IFS dan AIFS global serta Indonesia
+        timeout-minutes: 55
+        run: python -m backend.multimodel
+      - name: Uji tiga model dan decoder di Chromium dengan data aktual
+        run: PYTHONPATH=. python tests/check_multi.py
       - uses: actions/upload-artifact@v7
         if: github.ref != 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.preview_artifact
         with:
