@@ -70,3 +70,17 @@ Untuk benchmark lengkap, jalankan workflow_dispatch dengan scope=all
 jika workflow sudah tersedia untuk dispatch, atau jalankan modul tanpa
 `--regional-only`. Hasil regional dibandingkan dengan pengukuran global
 run lama secara eksplisit, bukan dianggap sebagai satu snapshot aktual.
+
+
+## Uji ulang satuan dari run 50582945778
+
+CIN NaN telah dilewati dengan sentinel, tetapi MSLP sumber `ecmwf_ifs`
+memiliki rentang mentah 100750–102040, konsisten dengan Pa.
+Konversi Pa → hPa hanya untuk sumber ini dan hanya bila seluruh rentang
+masuk batas Pa; hPa yang sudah normal tidak dikonversi ulang.
+Satuan campuran, perubahan satuan antar frame, dan QC keras tetap gagal.
+Rentang mentah setiap variabel setiap waktu tercatat di JSON laporan.
+Jika QC gagal, semua parameter yang gagal dalam frame tersebut dilaporkan,
+beserta rentang mentahnya di log dan JSON. Konversi satuan lain tidak
+ditebak dari besaran angka, khususnya presipitasi dan radiasi.
+Ini benchmark penyimpanan, bukan validasi meteorologis terhadap observasi.

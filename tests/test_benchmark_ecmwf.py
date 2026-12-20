@@ -93,6 +93,34 @@ class BenchmarkTests(unittest.TestCase):
             report=json.loads((Path(temp)/'benchmark.json').read_text())
             self.assertNotIn('IFS global',report['scenarios'])
             self.assertIn('lintas run', (Path(temp)/'summary.md').read_text())
+    def test_high_res_pressure_units(self):
+        pa=np.array([[100750.,102040.]],dtype='f4')
+        a,unit=b.normalize_source('ecmwf_ifs','pressure_msl',pa)
+        self.assertEqual(unit,'Pa -> hPa')
+        np.testing.assert_allclose(a,[[1007.5,1020.4]],rtol=0,atol=.0001)
+        encoded,_=b.quant_field('pressure_msl',a)
+        np.testing.assert_array_equal(encoded,[[10075,10204]])
+        same,unit=b.normalize_source('ecmwf_ifs','pressure_msl',a)
+        np.testing.assert_array_equal(same,a)
+        self.assertEqual(unit,'hPa -> hPa (sudah normal)')
+        unchanged,unit=b.normalize_source(b.IFS,'pressure_msl',pa)
+        self.assertIsNone(unit)
+        with self.assertRaises(ValueError):b.quant_field('pressure_msl',unchanged)
+        for invalid in ([1007.5,102040.],[np.nan,100750.],[1000.,1101.]):
+            with self.assertRaises(ValueError):
+                b.normalize_source('ecmwf_ifs','pressure_msl',np.array(invalid))
+    def test_regional_frame_reports_all_qc_errors(self):
+        meta=dict(domain='ecmwf_ifs')
+        fields=['pressure_msl','temperature_2m','relative_humidity_2m','precipitation','shortwave_radiation']
+        plan={x:[x] for x in fields}
+        def read(d,c,t,names,regional):
+            a={'pressure_msl':100750.,'temperature_2m':300.,
+               'relative_humidity_2m':500.,'precipitation':0.,'shortwave_radiation':100.}
+            return {f:np.full((2,2),a[f],dtype='f4') for f in names}, {'bytes':0,'get':0,'head':0},{}
+        with patch.object(b,'read_object',side_effect=read),patch('builtins.print'):
+            with self.assertRaises(b.FrameQCError) as err:b.frame(meta,0,3*b.H,True,plan)
+        self.assertEqual(set(err.exception.diagnostic['errors']),{'temperature_2m','relative_humidity_2m'})
+        self.assertEqual(err.exception.diagnostic['raw'][b.iso(3*b.H)]['pressure_msl']['min'],100750.)
     def test_no_false_success(self):
         report={'reference_utc':'test','audit':{},'scenarios':{'IFS global':{'status':'failed','error':'missing'}}}
         self.assertIn('belum dapat disimpulkan',b.summary(report))

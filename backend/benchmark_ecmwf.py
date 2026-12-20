@@ -193,6 +193,40 @@ def optional_coverage(stats,plan):
     return result
 
 
+class FrameQCError(ValueError):
+    def __init__(self,diagnostic):
+        self.diagnostic=diagnostic
+        super().__init__('QC '+diagnostic['valid']+': '+json.dumps(diagnostic['errors'],ensure_ascii=False))
+
+
+def raw_range(array):
+    a=np.asarray(array)
+    finite=np.isfinite(a)
+    v=a[finite]
+    return dict(min=float(v.min()) if v.size else None,
+                max=float(v.max()) if v.size else None,
+                sourceNaN=int(np.isnan(a).sum()),sourceInf=int(np.isinf(a).sum()),
+                points=int(a.size))
+
+
+def normalize_source(domain,field,array):
+    """Only apply an explicitly supported conversion. Do not infer other units."""
+    a=np.asarray(array)
+    if domain!='ecmwf_ifs' or field!='pressure_msl':
+        return a,None
+    # Run 50582945778 observed 100750..102040 (Pa) in this source.
+    # The ordinary global IFS/AIFS fields already pass the hPa validator.
+    spec=r.FIELD_SPECS[field]
+    if not np.isfinite(a).all():
+        raise ValueError('pressure_msl: non-finite')
+    lo,hi=float(a.min()),float(a.max())
+    if spec['lo']*100<=lo and hi<=spec['hi']*100:
+        return a/100.,'Pa -> hPa'
+    if spec['lo']<=lo and hi<=spec['hi']:
+        return a,'hPa -> hPa (sudah normal)'
+    raise ValueError(f'pressure_msl: rentang sumber {lo}..{hi}; satuan campuran/tidak dikenal')
+
+
 def frame(meta,ref,valid,regional,plan):
     domain=meta['domain'];cycle=g.cycle_for(valid,ref)
     # Tidak mundur diam-diam ke run berbeda bila data hilang.
@@ -205,16 +239,32 @@ def frame(meta,ref,valid,regional,plan):
         vals,info,ss=read_object(domain,cycle,t,fields,regional)
         data.append(vals);shapes.update(ss)
         for k in counts:counts[k]+=info[k]
-    output=[]; qc={}
+    output=[]; qc={}; errors={}
+    # Audit all original field ranges, including each hourly accumulation.
+    raw_audit={iso(t):{f:raw_range(a) for f,a in values.items()}
+               for (t,_),values in zip(ts,data)} if regional else {}
     for f,raw in plan.items():
-        if f in acc and len(data)>1:a=g.aggregate(f,[x[f] for x in data])
-        else:a=derived(f,[data[-1][x] for x in raw])
-        # Same physical QC and quantisation as GFS production.
-        q,stat=quant_field(f,a);output.append(q);qc[f]=stat
+        try:
+            if f in acc and len(data)>1:a=g.aggregate(f,[x[f] for x in data])
+            else:a=derived(f,[data[-1][x] for x in raw])
+            a,unit=normalize_source(domain,f,a)
+            # Same physical QC and quantisation as GFS production.
+            q,stat=quant_field(f,a)
+            if unit:stat['unit_conversion']=unit
+            output.append(q);qc[f]=stat
+        except ValueError as e:
+            errors[f]=str(e)
+    if errors:
+        # Collect every QC error in this frame rather than fail on only the first.
+        # Raw ranges remain in the exception/log even when the benchmark cannot finish.
+        diagnostic=dict(domain=domain,valid=iso(valid),cycle=iso(cycle),
+                        errors=errors,raw=raw_audit)
+        print('QC_FAILED '+json.dumps(diagnostic,ensure_ascii=False),flush=True)
+        raise FrameQCError(diagnostic)
     out=np.stack(output)
     if out.shape[1:]!=(REGION_SHAPE if regional else GLOBAL_SHAPE):raise ValueError('Bentuk frame tidak sesuai')
     if not regional and not np.array_equal(out[...,0],out[...,-1]):raise ValueError('Dateline tidak kontinu')
-    return out,dict(valid=iso(valid),cycle=iso(cycle),shape=shapes,transfer=counts,qc=qc)
+    return out,dict(valid=iso(valid),cycle=iso(cycle),shape=shapes,transfer=counts,qc=qc,raw_audit=raw_audit)
 
 
 def pack_alt(a):
@@ -285,7 +335,10 @@ def benchmark(meta,now,regional=False,ref=None,workers=4):
             trans=sum(x['transfer']['bytes'] for x in stats[-len(tt):])
             print(f'{domain} hari/grup {i//hard+1}: {len(tt)} frame, {trans/1e6:.2f} MB transfer, {download:.1f}s'+(f", gzip {days[-1]['gzip']/1e6:.2f} MB, lossless {days[-1]['delta_shuffle']/1e6:.2f} MB" if not regional else ''),flush=True)
     if regional:m=measure(np.concatenate(reg,axis=1));days=[m]
-    result=dict(status='ok',domain=domain,regional=regional,reference=iso(ref),frame_count=len(times),step_hours=step,fields=list(plan),missing=missing,field_plan=plan,optional_coverage=optional_coverage(stats,plan),
+    conversions=sorted({x['qc']['pressure_msl']['unit_conversion'] for x in stats
+                        if 'unit_conversion' in x['qc'].get('pressure_msl',{})})
+    if len(conversions)>1:raise ValueError(f'Konvensi satuan pressure_msl berubah antar frame: {conversions}')
+    result=dict(status='ok',domain=domain,regional=regional,reference=iso(ref),frame_count=len(times),step_hours=step,fields=list(plan),missing=missing,field_plan=plan,optional_coverage=optional_coverage(stats,plan),unit_conversions=conversions,
                 gzip_bytes=sum(x['gzip'] for x in days),lossless_bytes=sum(x['delta_shuffle'] for x in days),tile_days=0 if regional else sum(x['tiles'] for x in days),
                 transfer_bytes=sum(x['transfer']['bytes'] for x in stats),get_requests=sum(x['transfer']['get'] for x in stats),head_requests=sum(x['transfer']['head'] for x in stats),
                 elapsed_seconds=time.monotonic()-start,codec_seconds={k:sum(x[k] for x in days) for k in ('gzip_seconds','delta_seconds')},days=days,frames=stats)
@@ -309,6 +362,7 @@ def summary(report):
         else:lines.append(f"- {name}: {x.get('error','—')}")
     for name,x in report['scenarios'].items():
         if name.startswith('IFS regional ecmwf_') and x['status']=='ok':continue
+        if x.get('unit_conversions'):lines.append(f"- Satuan {name} MSLP: {', '.join(x['unit_conversions'])}. Rentang mentah tiap parameter ada di benchmark.json.")
         for f,q in x.get('optional_coverage',{}).items():
             lines.append(f"- QC {name} {f}: valid {100*q['coverage']:.2f}%; NaN sumber {q['sourceNaN']}/{q['points']}; frame seluruhnya kosong {q['allMissingFrames']}/{x['frame_count']}. Sentinel -32768 = tidak tersedia, bukan 0.")
     for d,x in report['audit'].items():
@@ -359,6 +413,7 @@ def main():
             x=benchmark(m,args.now,regional,ref,args.workers)
         except Exception as e:
             traceback.print_exc();x=dict(status='failed',domain=domain,error=str(e))
+            if isinstance(e,FrameQCError):x['qc_failure']=e.diagnostic
         report['scenarios'][name]=x;save();return x
     # Pick latest shared reference with an audited high resolution candidate,
     # so staggered 0.1-degree dissemination does not make every run fail.
