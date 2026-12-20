@@ -289,14 +289,19 @@ function terrain() {
   }
   window.bmkgNowcast?.draw(c)
 }
+function mapBaseScale() {
+  const phone = w <= 650
+  const usable = phone ? w - 70 : w < 900 ? w - 176 : w - 2 * ($('layers').offsetWidth + 22)
+  const [west,south,east,north] = mapBounds()
+  return worldMode()?Math.min(w/360,h/180):cycloneView ? Math.min(Math.max(1,usable)/(east-west),h/(merc(north)-merc(south))) :
+    Math.min(w / 51, Math.max(1, usable) / 47, h / 18.8)
+}
 function paint() {
   if (!w || !h) return
   // Sisakan ruang untuk tombol di tepi peta, terutama di layar pendek.
   const phone = w <= 650
-  const usable = phone ? w - 70 : w < 900 ? w - 176 : w - 2 * ($('layers').offsetWidth + 22)
   const [west,south,east,north] = mapBounds()
-  k = (worldMode()?Math.min(w/360,h/180):cycloneView ? Math.min(Math.max(1,usable)/(east-west),h/(merc(north)-merc(south))) :
-    Math.min(w / 51, Math.max(1, usable) / 47, h / 18.8)) * z
+  k = mapBaseScale() * z
   const halfWidth = w / (2 * k)
   if (z === 1 || halfWidth >= (east - west) / 2) {
     // Pada skala nasional pusatkan grid di ruang yang bebas dari kontrol.
@@ -381,7 +386,12 @@ function paint() {
   scheduleWeatherTiles()
 }
 function zoom(f, x = w / 2, y = h / 2) {
-  if(f<1&&z<=1&&!worldMode()){changeModel('world');return}
+  if(f<1&&z<=1&&!worldMode()){
+    // Jangan melompat ke seluruh dunia ketika keluar dari GFS Indonesia.
+    changeModel('world',model==='gfs'&&!cycloneView?{view:{lon,lat,scale:k*f}}:null)
+    return
+  }
+  if(worldMode()) regionalZoomRequested=f>1
   const next = clamp(z * f, 1, 45),
     r = (1 - z / next) / k
   lon += (x - w / 2) * r
@@ -391,6 +401,7 @@ function zoom(f, x = w / 2, y = h / 2) {
 }
 function focusMap(all = false) {
   if(worldMode()){
+    regionalZoomRequested=!all
     lat=all?0:selected.lat;lon=all?0:selected.lon
     z=all?1:Math.min(45,Math.max(4,Math.min(w/8,h/5)/(k/z)))
     paint();return

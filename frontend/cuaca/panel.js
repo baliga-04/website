@@ -87,7 +87,7 @@ function show(s) {
     (c == null ? '' : glyph(c, shift(t).getUTCHours(), describe(v))) +
     (Number.isFinite(v?.[0]) ? num(v[0]) + '°C' : '–') +
     '</div><strong>' + describe(v) + '</strong><small>' +
-    MODELS[model] + ' · ' + zone() + (!worldMode() && selected.uncertain ? ' sementara' : !worldMode() && selected.manual ? ' manual' : '') + '</small>'
+    (worldMode()&&v?.resolution===.13?'GFS Indonesia (overlay)':MODELS[model]) + ' · ' + zone() + (!worldMode() && selected.uncertain ? ' sementara' : !worldMode() && selected.manual ? ' manual' : '') + '</small>'
   $('source').onclick = () => openDialog(sourcePanel)
   if ($('changeZone')) $('changeZone').onclick = () => openDialog(zonePanel)
   const now = Date.now()
@@ -104,6 +104,10 @@ function show(s) {
   if(worldMode())requestWorldDay(t)
   field()
   paint()
+  const worldOption=$('model').querySelector('option[value="world"]')
+  const regionalOverlay=worldMode()&&worldRegionalAt({lon,lat},t)
+  worldOption.textContent=regionalOverlay?'GFS Global + ID':worldMode()&&lastMap&&!fineWeather()?'GFS Global (1°)':'GFS Global (0,25°)'
+  $('model').title=worldMode()?'GFS otomatis · grid peta '+weatherResolutionLabel():'Model peta '+MODELS[model]
   const meta = grid?.meta
   const extended = meta && t >= meta.cycleEnd * 1000
   const stale = meta && now - meta.run * 1000 > 24 * H
@@ -139,7 +143,7 @@ function go(i, follow = false) {
 function sourcePanel() {
   const body = $('dialog-body')
   if(worldMode()){
-    body.innerHTML='<h2>Sumber global</h2><p>GFS via Open-Meteo: overview 1° per hari, tile 0,25° pada zoom dekat, grid 0,13° otomatis pada zoom tinggi di Indonesia jika waktu/snapshot cocok. Interval 3 jam UTC. Pilih kolom waktu untuk memuat harinya; buka Meteogram untuk memuat overview semua hari. Selama tile dimuat, peta/angka memakai overview. Untuk API titik, perbandingan ECMWF atau BMKG desa, pilih mode Indonesia.</p><button class="action" id="loadAllWorldDays">Muat overview semua hari</button>'
+    body.innerHTML='<h2>Sumber global</h2><p>GFS via Open-Meteo: overview 1° per hari, tile 0,25° pada zoom dekat, grid 0,13° otomatis pada zoom tinggi di Indonesia jika waktu/snapshot cocok. Jika viewport sepenuhnya berada dalam cakupan regional dan pengguna memperbesar peta, mode GFS Indonesia aktif otomatis; viewport campuran tetap memakai global + overlay Indonesia. Interval 3 jam UTC. Pilih kolom waktu untuk memuat harinya; buka Meteogram untuk memuat overview semua hari. Selama tile dimuat, peta/angka memakai overview. Untuk API titik, perbandingan ECMWF atau BMKG desa, pilih mode Indonesia.</p><button class="action" id="loadAllWorldDays">Muat overview semua hari</button>'
     $('loadAllWorldDays').onclick=()=>{ $('modal').close();for(const t of times.filter((_,i)=>i%8===0))requestWorldDay(t) }
     return
   }
@@ -159,7 +163,7 @@ function sourcePanel() {
 function info() {
   const meta = grid?.meta
   if(worldMode()){
-    $('dialog-body').innerHTML='<h2>Peta cuaca global</h2><p>GFS melalui Open-Meteo · 3 jam UTC. Waktu hingga siklus acuan memakai prakiraan pendek 3/6 jam dari siklus sebelumnya, bukan observasi. Waktu setelah siklus acuan (termasuk estimasi kini) memakai prakiraan dari siklus acuan. Hujan dijumlahkan dan radiasi dirata-ratakan selama 3 jam sebelum waktu pilihan. Masa depan memakai satu siklus lengkap bersama. MSLP, CAPE dan CIN berasal dari 0,25°; bidang lainnya GFS013 (~13 km).</p><p>'+ (meta?'Siklus prakiraan terbaru '+esc(stamp(meta.run*1000))+' · Paket dibuat '+esc(stamp(meta.built*1000)):'Grid global belum terbit. Peta dasar tetap dapat digunakan.')+'</p><p>Peta global memakai proyeksi equirectangular hingga kedua kutub, peta Indonesia tetap Mercator. Pilih ID untuk kembali ke zona waktu Indonesia dan model lain. Grid 0,13° adalah hasil pemetaan ulang terdekat, bukan peningkatan ketelitian sumber. CAPE dan CIN tersedia global. Layer siklon masih terbatas pada cakupan JTWC regional yang ada; BMKG hanya Indonesia.</p><p>Data <a href="https://github.com/open-meteo/open-data" target="_blank" rel="noopener">Open-Meteo Open Data (GFS)</a> · Batas negara <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>.</p><button class="action" id="reload">Muat ulang data</button>'
+    $('dialog-body').innerHTML='<h2>Peta cuaca global</h2><p>GFS melalui Open-Meteo · 3 jam UTC. Waktu hingga siklus acuan memakai prakiraan pendek 3/6 jam dari siklus sebelumnya, bukan observasi. Waktu setelah siklus acuan (termasuk estimasi kini) memakai prakiraan dari siklus acuan. Hujan dijumlahkan dan radiasi dirata-ratakan selama 3 jam sebelum waktu pilihan. Masa depan memakai satu siklus lengkap bersama. MSLP, CAPE dan CIN berasal dari 0,25°; bidang lainnya GFS013 (~13 km).</p><p>'+ (meta?'Siklus prakiraan terbaru '+esc(stamp(meta.run*1000))+' · Paket dibuat '+esc(stamp(meta.built*1000)):'Grid global belum terbit. Peta dasar tetap dapat digunakan.')+'</p><p>Peta global memakai proyeksi equirectangular hingga kedua kutub, peta Indonesia tetap Mercator. Pada zoom masuk dengan viewport sepenuhnya di dalam grid Indonesia, mode GFS Indonesia aktif dan jam mengikuti zona lokal; pilihan ID tetap tersedia untuk perpindahan manual. Grid 0,13° adalah hasil pemetaan ulang terdekat, bukan peningkatan ketelitian sumber. CAPE dan CIN tersedia global. Layer siklon masih terbatas pada cakupan JTWC regional yang ada; BMKG hanya Indonesia.</p><p>Data <a href="https://github.com/open-meteo/open-data" target="_blank" rel="noopener">Open-Meteo Open Data (GFS)</a> · Batas negara <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>.</p><button class="action" id="reload">Muat ulang data</button>'
     $('reload').onclick=()=>{$('modal').close();update()}
     return
   }
@@ -419,10 +423,11 @@ function update() {
   loadMap(true)
 }
 let regionalModel='gfs', regionalSelection=null, regionalPrefer=false, regionalPinned=false
-function changeModel(next) {
+function changeModel(next,transition=null) {
   if(!MODELS[next]||next===model)return
-  const at=following?Date.now():times[step], wasWorld=worldMode()
+  const at=transition?times[step]:following?Date.now():times[step], wasWorld=worldMode()
   play(false); finishLocation(); detailRev++
+  regionalZoomRequested=false
   if(next==='world'){
     regionalModel=model;regionalSelection=selected;regionalPrefer=preferPoint;regionalPinned=pinned
     preferPoint=false
@@ -430,18 +435,33 @@ function changeModel(next) {
     pinned=false
     loadWorldOutlines()
   }else if(wasWorld){
-    selected=regionalSelection||selected;preferPoint=regionalPrefer;pinned=regionalPinned
+    if(transition?.data){
+      pinned=pinned&&selected.lat===transition.selection.lat&&selected.lon===transition.selection.lon
+      selected=transition.selection;preferPoint=false
+      regionalModel='gfs'
+    }else{
+      selected=regionalSelection||selected;preferPoint=regionalPrefer;pinned=regionalPinned
+    }
     cycloneView=false;z=1;lon=118;lat=-2
   }
   model=next
+  if(transition?.view){
+    lon=transition.view.lon;lat=transition.view.lat
+    z=clamp(transition.view.scale/mapBaseScale(),1,45)
+  }
   $('message').hidden=true
   window.bmkgNowcast?.locationChanged()
   $('model').value=next
   $('world-view').setAttribute('aria-pressed',String(worldMode()))
   $('extra').title=worldMode()?'Meteogram GFS global':'Bandingkan model, BMKG, ERA5 dan grafik'
-  grid=null;wind=null;point=null;pointRev++
-  period();step=nearest(at);refreshRows();loadMap()
+  grid=transition?.data||null;wind=null;point=null;pointRev++;gridRev++
+  if(transition?.data){
+    indexData=transition.catalog.info;sourceBase=transition.catalog.base
+  }
+  period();step=nearest(at);refreshRows()
+  if(!transition?.data)loadMap()
   if(!worldMode())loadPoint(true)
+  if(transition&&times[step]!==at)toast('Waktu di luar jendela mode baru; frame terdekat ditampilkan.')
 }
 function init() {
   period()

@@ -123,6 +123,54 @@ class TestWorld(unittest.TestCase):
         p.wait_for_function("grid?.key==='gfs' && grid.shape.res===.13")
         self.assertEqual(p.evaluate('rows[step][0]'),27)
 
+    def test_zoom_switches_modes_without_reset(self):
+        # Uji tombol + dan - sebenarnya, bukan hanya mengubah variabel zoom.
+        p=self.page()
+        p.wait_for_function("grid?.key==='gfs'")
+        p.click('#world-view')
+        p.wait_for_function("grid?.key==='world' && lastMap")
+        p.evaluate("z=6;lon=117;lat=-3;pickPoint(xpos(117),ypos(-3));go(nearest(Date.now()+6*H));paint()")
+        t=p.evaluate("times[step]")
+        p.click('#plus')
+        p.wait_for_function("autoRegional && rows[step]?.resolution===.13")
+        self.assertEqual(p.input_value('#model'),'world')
+        self.assertIn('Global + ID',p.locator('#model option:checked').inner_text())
+        # Perbesar lagi sampai viewport seluruhnya di dalam domain.
+        for _ in range(5):
+            if p.input_value('#model')=='gfs':break
+            p.click('#plus')
+        p.wait_for_function("model==='gfs' && grid?.shape.res===.13 && lastMap")
+        self.assertEqual(p.input_value('#model'),'gfs')
+        self.assertIn(p.evaluate('zone()'),('WIB','WITA','WIT'))
+        self.assertEqual(p.evaluate('times[step]'),t)
+        self.assertAlmostEqual(p.evaluate('selected.lon'),117,places=3)
+        self.assertAlmostEqual(p.evaluate('selected.lat'),-3,places=3)
+        self.assertAlmostEqual(p.evaluate('lon'),117,places=2)
+        self.assertAlmostEqual(p.evaluate('lat'),-3,places=2)
+        self.assertGreater(p.evaluate('z'),1)
+        self.assertEqual(p.evaluate('rows[step][0]'),27)
+        for _ in range(15):
+            if p.input_value('#model')=='world':break
+            exit_lon=p.evaluate('lon')
+            p.click('#minus')
+        p.wait_for_function("model==='world' && grid?.key==='world' && lastMap")
+        self.assertGreater(p.evaluate('z'),1)
+        self.assertAlmostEqual(p.evaluate('lon'),exit_lon,places=1)
+        self.assertEqual(p.evaluate('times[step]'),t)
+        self.assertIn('UTC',p.inner_text('#when'))
+        self.assertEqual(p.input_value('#model'),'world')
+
+    def test_zoom_outside_regional_stays_world(self):
+        p=self.page()
+        p.click('#world-view')
+        p.wait_for_function("grid?.key==='world'")
+        p.evaluate("z=10;lon=-90;lat=35;pickPoint(xpos(-90),ypos(35));paint()")
+        p.click('#plus')
+        p.wait_for_function("rows[step]?.resolution===.25")
+        self.assertEqual(p.input_value('#model'),'world')
+        self.assertIsNone(p.evaluate('autoRegional'))
+        self.assertNotIn('Global + ID',p.locator('#model option:checked').inner_text())
+
     def test_tile_failure_keeps_overview(self):
         p=self.page(available=True,tiles_available=False)
         p.click('#world-view')
