@@ -1,19 +1,20 @@
 // Tile meteorologi numerik lintang/bujur, bukan tile gambar XYZ.
-// Hari berisi 4 frame, susunan [field][time][lat][lon], little endian int16.
-const WEATHER_ZOOM=4, WEATHER_CACHE=128, WEATHER_WORKERS=6
+// Hari berisi 8 frame, susunan [field][time][lat][lon], little endian int16.
+const WEATHER_ZOOM=4, WEATHER_CACHE=48, WEATHER_WORKERS=6
 const weatherCache=new Map(), weatherActive=new Map(), weatherFailed=new Map()
+let lastRegionalZoom=false
 let weatherWanted=new Map(), weatherCatalogKey='', weatherTimer, weatherRefreshTimer, weatherWasFine=false, weatherLastLabel=''
-function fineWeather() { return worldMode() && z>=WEATHER_ZOOM && grid?.key==='world' && grid.meta.version===2 }
+function fineWeather() { return worldMode() && z>=WEATHER_ZOOM && grid?.key==='world' && grid.meta.version===3 }
 function tileCoords(p) {
   if(!Number.isFinite(p.lon)||!Number.isFinite(p.lat)||Math.abs(p.lon)>180||Math.abs(p.lat)>90)return null
   return {x:Math.min(23,Math.floor((p.lon+180)/15)),y:Math.min(11,Math.floor((p.lat+90)/15))}
 }
 function weatherSpec(p,t) {
-  if(!grid||grid.key!=='world'||grid.meta.version!==2)return null
+  if(!grid||grid.key!=='world'||grid.meta.version!==3)return null
   const xy=tileCoords(p)
-  const frame=(t-grid.meta.first*1000)/(6*H)
-  if(!xy||!Number.isInteger(frame)||frame<0||frame>=28)return null
-  const day=Math.floor(frame/4), {x,y}=xy
+  const frame=(t-grid.meta.first*1000)/(3*H)
+  if(!xy||!Number.isInteger(frame)||frame<0||frame>=56)return null
+  const day=Math.floor(frame/8), {x,y}=xy
   const hash=grid.meta.days[day].hashes[y*24+x]
   const path='tiles/'+day+'/'+String(y).padStart(2,'0')+'-'+String(x).padStart(2,'0')+'-'+hash.slice(0,16)+'.bin'
   const url=grid.base+path
@@ -39,10 +40,12 @@ function visibleWeather(t=times[step]) {
   return items
 }
 function weatherResolutionLabel() {
+  if(!worldOverviewAt(times[step]))return 'overview dimuat'
   if(!fineWeather())return '1°'
   const specs=visibleWeather()
   const n=specs.filter(s=>weatherCache.has(s.id)).length
-  return n===0?'1° (tile belum siap)':n===specs.length?'0,25°':'0,25° / 1°'
+  const base=n===0?'1° (tile belum siap)':n===specs.length?'0,25°':'0,25° / 1°'
+  return worldRegionalAt({lon,lat},times[step])?'0,13° Indonesia · '+base:base
 }
 function refreshWeatherSoon(){
   if(weatherRefreshTimer)return
@@ -50,7 +53,10 @@ function refreshWeatherSoon(){
 }
 function scheduleWeatherTiles() {
   const on=!!fineWeather()
-  const key=grid?.key==='world'?grid.base+'|'+grid.meta.built+'|'+grid.meta.sha256:''
+  scheduleRegionalGrid()
+  const regional=!!regionalZoom()
+  if(regional!==lastRegionalZoom){lastRegionalZoom=regional;refreshWeatherSoon()}
+  const key=grid?.key==='world'?grid.base+'|'+grid.meta.built+'|'+grid.meta.run:''
   if(key!==weatherCatalogKey){
     weatherCatalogKey=key
     weatherCache.clear();weatherFailed.clear()
@@ -76,7 +82,7 @@ function scheduleWeatherTiles() {
     if(current)wanted.set(current.id,current)
     for(const s of visibleWeather())wanted.set(s.id,s)
     // Deret satu titik (7 hari) untuk tabel dan meteogram, bukan seluruh viewport untuk semua waktu.
-    for(const t of times.filter((_,i)=>i%4===0)){
+    for(const t of times.filter((_,i)=>i%8===0)){
       const s=weatherSpec(selected,t); if(s)wanted.set(s.id,s)
     }
     weatherWanted=wanted
@@ -116,7 +122,7 @@ async function fetchWeatherTile(s,ctl){
     const r=await fetch(s.url,{signal:ctl.signal,cache:'force-cache'})
     if(!r.ok)throw Error('HTTP '+r.status)
     const blob=await r.arrayBuffer()
-    const size=8*4*61*61*2
+    const size=WORLD_FIELDS.length*8*61*61*2
     if(blob.byteLength>size+1024)throw Error('Tile terlalu besar')
     if(crypto.subtle){
       const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',blob)),v=>v.toString(16).padStart(2,'0')).join('')
@@ -124,17 +130,78 @@ async function fetchWeatherTile(s,ctl){
     }
     const raw=await new Response(new Blob([blob]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
     if(raw.byteLength!==size)throw Error('Panjang tile tidak cocok')
-    return {key:'worldTile',meta:{fields:WORLD_FIELDS,count:4,step:6,first:s.first},
+    return {key:'worldTile',meta:{fields:WORLD_FIELDS,count:8,step:3,first:s.first},
       shape:{west:-180+s.x*15,south:-90+s.y*15,res:.25,nx:61,ny:61},values:new Int16Array(raw)}
   }finally{clearTimeout(timer)}
 }
 // Pakai interpolasi vektor yang sama untuk partikel, probe, panel dan warna.
 function worldFineVector(p,t){
-  const d=weatherTileAt(p,t);if(!d)return null
-  const {west,south,res,nx}=d.shape
+  const d=worldRegionalAt(p,t)||weatherTileAt(p,t);if(!d)return null
+  const {west,south,res,nx,ny}=dataShape(d)
   const gx=(p.lon-west)/res,gy=(p.lat-south)/res
-  const x=Math.min(59,Math.max(0,Math.floor(gx))),y=Math.min(59,Math.max(0,Math.floor(gy))),a=gx-x,b=gy-y
-  const o=offset(t,d)+y*nx+x, stride=4*61*61
+  const x=Math.min(nx-2,Math.max(0,Math.floor(gx))),y=Math.min(ny-2,Math.max(0,Math.floor(gy))),a=gx-x,b=gy-y
+  const o=offset(t,d)+y*nx+x, stride=d.meta.count*nx*ny
   const f=i=>{const at=o+i*stride,v=d.values;return (v[at]*(1-a)+v[at+1]*a)*(1-b)+(v[at+nx]*(1-a)+v[at+nx+1]*a)*b}
   return [f(3),f(4)]
+}
+// Overview harian dimuat sesuai waktu, bukan satu paket 7 hari.
+function dayIndex(owner,t){
+  if(!owner||!Number.isFinite(t))return -1
+  const i=Math.floor((t/1000-owner.meta.first)/86400)
+  return i>=0&&i<7?i:-1
+}
+function worldOverviewAt(t,owner=grid){
+  return owner?.key==='world'?owner.overviews?.get(dayIndex(owner,t))||null:null
+}
+async function loadWorldDay(owner,t){
+  const i=dayIndex(owner,t)
+  if(i<0)return null
+  if(owner.overviews.has(i))return owner.overviews.get(i)
+  if(owner.overviewPending.has(i))return owner.overviewPending.get(i)
+  const day=owner.meta.days[i], hash=day.overview
+  const task=(async()=>{
+    const url=owner.base+'overview/'+i+'-'+hash.slice(0,16)+'.bin'
+    const d=await fetchGrid('world',{...owner.meta,first:day.first,count:8,file:url.slice(owner.base.length),sha256:hash},owner.base)
+    d.key='worldOverview';owner.overviews.set(i,d);owner.overviewFailed.delete(i)
+    return d
+  })()
+  owner.overviewPending.set(i,task)
+  try{return await task}finally{owner.overviewPending.delete(i)}
+}
+function requestWorldDay(t){
+  const owner=grid
+  if(!worldMode()||owner?.key!=='world')return
+  const i=dayIndex(owner,t)
+  if(i<0||owner.overviews.has(i)||owner.overviewPending.has(i)||Date.now()-(owner.overviewFailed.get(i)??-Infinity)<30000)return
+  loadWorldDay(owner,t).then(()=>{if(grid===owner)refreshWeatherSoon()}).catch(e=>{
+    owner.overviewFailed.set(i,Date.now())
+    if(grid===owner){console.warn('Overview',e.message);toast('Overview hari ini belum tersedia. Coba muat ulang.')}
+  })
+}
+// Mode dunia tetap UTC. Grid regional hanya dipakai jika paket dan waktu sama.
+const REGIONAL_ZOOM=8
+let autoRegional=null,autoRegionalTask=null,autoRegionalOwner=null,autoRegionalFailed=0
+function regionalZoom(){
+  return worldMode()&&z>=REGIONAL_ZOOM&&lon>=W&&lon<=E&&lat>=S&&lat<=T
+}
+function worldRegionalAt(p,t){
+  if(!regionalZoom()||autoRegionalOwner!==grid||!autoRegional||offset(t,autoRegional)<0)return null
+  const g=dataShape(autoRegional)
+  return p.lon>=g.west&&p.lon<=g.east&&p.lat>=g.south&&p.lat<=g.north?autoRegional:null
+}
+function scheduleRegionalGrid(){
+  const owner=grid
+  if(!worldMode()){autoRegionalOwner=null;autoRegional=null;autoRegionalTask=null;return}
+  if(!regionalZoom()||owner?.meta.version!==3||owner?.key!=='world')return
+  if(autoRegionalOwner!==owner){autoRegionalOwner=owner;autoRegional=null;autoRegionalTask=null;autoRegionalFailed=0}
+  if(autoRegional||autoRegionalTask||Date.now()-autoRegionalFailed<30000)return
+  const job=(async()=>{
+    const {info,base}=await catalog(),m=info.models.gfs
+    if(info.built!==owner.meta.built||m.run!==owner.meta.run||m.cycleEnd!==owner.meta.cycleEnd||!fineMeta(m))throw Error('Snapshot regional berbeda')
+    const d=await fetchGrid('gfs',m,base)
+    if(grid===owner&&autoRegionalOwner===owner){autoRegional=d;refreshWeatherSoon()}
+  })()
+  autoRegionalTask=job
+  job.catch(e=>{if(autoRegionalOwner===owner){autoRegionalFailed=Date.now();console.warn('Regional otomatis',e.message)}})
+    .finally(()=>{if(autoRegionalOwner===owner&&autoRegionalTask===job)autoRegionalTask=null})
 }

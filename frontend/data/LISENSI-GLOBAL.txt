@@ -3,3 +3,7 @@ Source: https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_1
 Public domain: https://www.naturalearthdata.com/about/terms-of-use/
 Converted to compact GeoJSON, retaining country names and geometry.
 Boundaries are cartographic and not a political or legal assertion.
+
+Meteorological data: NCEP GFS via Open-Meteo Open Data (https://github.com/open-meteo/open-data).
+CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+Processed: nearest-neighbour output grids, three-hour aggregation, int16 packing and compression.

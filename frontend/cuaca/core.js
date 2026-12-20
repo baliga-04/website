@@ -178,10 +178,18 @@ const nx = 225,
   S = -16,
   E = 146,
   T = 12
-const WORLD_FIELDS = ['temperature_2m','precipitation','relative_humidity_2m','wind_u_component_10m','wind_v_component_10m','cloud_cover','pressure_msl','shortwave_radiation']
+const WORLD_FIELDS = ['temperature_2m','precipitation','relative_humidity_2m','wind_u_component_10m','wind_v_component_10m','cloud_cover','pressure_msl','shortwave_radiation','cape','convective_inhibition']
+const GFS_METHOD='om-spatial-gaussian-nearest-3h-v1'
+const GFS_DOMAINS=Object.fromEntries(WORLD_FIELDS.map(f=>[f,['pressure_msl','cape','convective_inhibition'].includes(f)?'ncep_gfs025':'ncep_gfs013']))
 const WORLD = {west:-180,south:-90,east:180,north:90,nx:361,ny:181,res:1}
 const NATIONAL = {west:W,south:S,east:E,north:T,nx,ny,res:.25}
-const shapeOf = (key) => key==='world'?WORLD:NATIONAL
+const REGIONAL_FINE={west:90,south:-16,east:146.03,north:12.08,nx:432,ny:217,res:.13}
+const shapeOf=(key,meta)=>key==='world'?WORLD:key==='gfs'&&meta?.resolution===.13?REGIONAL_FINE:NATIONAL
+const dataShape=d=>d?.shape||shapeOf(d?.key,d?.meta)
+const resolutionText=res=>res===.13?'0,13°':res===.25?'0,25°':'1°'
+const sameDomains=m=>m&&WORLD_FIELDS.every(f=>m[f]===GFS_DOMAINS[f])&&Object.keys(m).length===WORLD_FIELDS.length
+const plannedCycle=(t,run)=>Math.min(run,Math.floor((t-1)/21600)*21600)
+const fineMeta=c=>c?.width===432&&c.height===217&&c.resolution===.13&&String(c.bounds)==='90,-16,146.03,12.08'&&c.source==='Open-Meteo GFS'&&c.method===GFS_METHOD&&sameDomains(c.domains)&&Array.isArray(c.cycles)&&c.cycles.length===c.count&&c.cycles.every((v,i)=>v===plannedCycle(c.first+i*10800,c.run))
 const worldMode = () => model==='world'
 const samples = new Map()
 let indexData,
@@ -208,7 +216,7 @@ let times = [],
   gridRev = 0
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';')
 const zone = () => worldMode() ? 'UTC' : ZONES[selected.offset],
-  interval = (m = model) => (m === 'aifs' || m === 'world' ? 6 : 3)
+  interval = (m = model) => (m === 'aifs' ? 6 : 3)
 const timeOffset = () => worldMode() ? 0 : selected.offset
 const shift = (t) => new Date(t + timeOffset() * H)
 const day = (t) =>
@@ -239,7 +247,7 @@ async function catalog() {
     try {
       const info = await getJSON(base + 'index.json', 15000)
       if (
-        info.version !== 3 ||
+        ![3,4].includes(info.version) ||
         info.width !== nx ||
         info.height !== ny ||
         String(info.bounds) !== '90,-16,146,12' ||
@@ -248,7 +256,7 @@ async function catalog() {
         throw Error('Katalog rusak')
       for (const m of REGIONAL_MODELS) {
         const c = info.models[m]
-        if (!validMeta(m, c, info.built)) throw Error('Model tidak lengkap')
+        if (!validMeta(m, c, info.built) || (m==='gfs'&&info.version===4&&!fineMeta(c))) throw Error('Model tidak lengkap')
       }
       return { base, info }
     } catch (e) {
@@ -258,16 +266,18 @@ async function catalog() {
   throw Error('Belum ada publikasi grid')
 }
 function validWorldMeta(c) {
-  return c && c.version===2 && c.source==='NOAA GFS' && c.width===361 && c.height===181 &&
-    String(c.bounds)==='-180,-90,180,90' && c.step===6 && c.count===28 && c.missing===-32768 &&
+  const hash=h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h)
+  return c && c.version===3 && c.source==='Open-Meteo GFS' && c.method===GFS_METHOD && sameDomains(c.domains) && c.width===361 && c.height===181 &&
+    String(c.bounds)==='-180,-90,180,90' && c.step===3 && c.count===56 && c.missing===-32768 &&
     [c.built,c.run,c.first,c.cycleEnd].every(Number.isSafeInteger) &&
     c.run<=c.built && c.built-c.run<30*3600 && c.run%21600===0 &&
     c.first===Math.floor(c.built/86400)*86400-3*86400 &&
-    c.cycleEnd===c.first+28*21600 && JSON.stringify(c.fields)===JSON.stringify(WORLD_FIELDS) &&
-    /^[a-f0-9]{64}$/.test(c.sha256) && c.file==='world-'+c.sha256.slice(0,16)+'.bin' &&
+    c.cycleEnd>=c.first+56*10800 && c.cycleEnd<=c.first+56*10800+86400 &&
+    JSON.stringify(c.fields)===JSON.stringify(WORLD_FIELDS) &&
     c.resolution===.25 && c.tileCells===61 && c.tileSize===15 && c.overviewMethod==='sample-exact-node' &&
     Array.isArray(c.days) && c.days.length===7 && c.days.every((d,i)=>d && d.first===c.first+i*86400 &&
-      Array.isArray(d.hashes) && d.hashes.length===288 && d.hashes.every(h=>typeof h==='string' && /^[a-f0-9]{64}$/.test(h)))
+      hash(d.overview) && Array.isArray(d.cycles) && d.cycles.length===8 && d.cycles.every((v,j)=>v===plannedCycle(d.first+j*10800,c.run)) &&
+      Array.isArray(d.hashes) && d.hashes.length===288 && d.hashes.every(hash))
 }
 async function worldCatalog() {
   const bases=local?['global-data/','https://baliga-04.github.io/website/global-data/']:['global-data/']
@@ -292,14 +302,14 @@ async function fetchGrid(m, meta, base) {
   const buf = await new Response(
     new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
   ).arrayBuffer()
-  const g=shapeOf(m)
+  const g=shapeOf(m,meta)
   if (buf.byteLength !== meta.count * g.nx * g.ny * meta.fields.length * 2) throw Error('Ukuran grid tidak cocok')
-  return { key: m, meta, base, values: new Int16Array(buf) }
+  return { key: m, meta, base, shape:g, values: new Int16Array(buf) }
 }
 function offset(t, data = grid) {
   if (!data) return -1
   const i = (t - data.meta.first * 1000) / (H * data.meta.step)
-  const g=data.shape||shapeOf(data.key)
+  const g=dataShape(data)
   return Number.isInteger(i) && i >= 0 && i < data.meta.count ? i * g.nx * g.ny : -1
 }
 function fieldIndex(name) {
@@ -311,16 +321,17 @@ function gridValue(name, raw) {
   return checked(name, raw / (FIELD_SCALE[name] || 10)) ?? NaN
 }
 function fromGrid(p, t, data = grid) {
-  if (data?.key==='world' && data===grid && typeof weatherTileAt==='function') {
-    const fine=weatherTileAt(p,t)
-    if(fine) return fromGrid(p,t,fine)
+  if (data?.key==='world' && data===grid && data.meta.version===3) {
+    const fine=worldRegionalAt(p,t)||weatherTileAt(p,t)||worldOverviewAt(t)
+    return fine?fromGrid(p,t,fine):null
   }
   const o = offset(t, data)
   if (o < 0) return null
-  const {west,south,res,nx,ny}=data.shape||shapeOf(data.key), N=nx*ny
-  const gx = (p.lon - west) / res, gy = (p.lat - south) / res
+  const {west,south,res,nx,ny}=dataShape(data), N=nx*ny
+  let gx = (p.lon - west) / res, gy = (p.lat - south) / res
   if (!Number.isFinite(gx) || !Number.isFinite(gy) ||
-      gx < 0 || gy < 0 || gx > nx - 1 || gy > ny - 1) return null
+      gx < -1e-8 || gy < -1e-8 || gx > nx - 1+1e-8 || gy > ny - 1+1e-8) return null
+  gx=clamp(gx,0,nx-1);gy=clamp(gy,0,ny-1)
   const x = Math.min(nx - 2, Math.floor(gx)), y = Math.min(ny - 2, Math.floor(gy))
   const fx = gx - x, fy = gy - y
   const mix = (a, b, f) => f === 0 ? a : f === 1 ? b : a * (1 - f) + b * f
@@ -347,7 +358,7 @@ function fromGrid(p, t, data = grid) {
     at('cape'),
     at('convective_inhibition'),
   ]
-  if(data.key==='world'||data.key==='worldTile') row.resolution=data.shape?.res||1
+  if(data.key==='world'||data.key==='worldTile'||data.key==='worldOverview'||data.key==='gfs') row.resolution=dataShape(data).res
   return row
 }
 function period() {
@@ -434,7 +445,9 @@ async function loadMap(update = false) {
     try {
       const {info,base}=await worldCatalog()
       if(id!==gridRev)return
-      const next=await fetchGrid(m,info,base)
+      const same=grid?.key==='world'&&grid.meta.built===info.built&&grid.meta.run===info.run&&grid.base===base
+      const next=same?grid:{key:'world',meta:info,base,overviews:new Map(),overviewPending:new Map(),overviewFailed:new Map()}
+      await loadWorldDay(next,times[step])
       if(id!==gridRev)return
       grid=next
       if ($('message').textContent.startsWith('Grid global belum terbit')) $('message').hidden=true

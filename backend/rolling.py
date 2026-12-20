@@ -174,7 +174,7 @@ def pack(key, now, folder, read=collect):
     return dict(quality=qc,missing=-32768,file=name,sha256=digest,run=int(cycle),cycleEnd=int(end),first=int(times[0]),step=step,count=len(times),fields=fields)
 
 
-def build(output, now, read=collect):
+def build(output, now, read=collect, gfs_builder=None):
     if output.exists():
         raise FileExistsError('Gunakan folder hasil baru dan kosong')
     output.parent.mkdir(parents=True,exist_ok=True)
@@ -185,8 +185,8 @@ def build(output, now, read=collect):
         d.mkdir()
         models={}
         for k in DOMAINS:
-            models[k]=pack(k,now,d,read)
-        info=dict(version=3,built=int(now),bounds=[WEST,SOUTH,EAST,NORTH],width=NX,height=NY,models=models)
+            models[k]=gfs_builder(site,now) if k=="gfs" and gfs_builder else pack(k,now,d,read)
+        info=dict(version=4 if gfs_builder else 3,built=int(now),bounds=[WEST,SOUTH,EAST,NORTH],width=NX,height=NY,models=models)
         (d/'index.json').write_text(json.dumps(info))
         size=sum(p.stat().st_size for p in site.rglob('*') if p.is_file())
         print('Ukuran situs', round(size/1e6,2),'MB',flush=True)

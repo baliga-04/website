@@ -69,7 +69,7 @@ function showProbe(cx, cy) {
     pLat.toFixed(2).replace('.', ',') +
     '°, ' +
     pLon.toFixed(2).replace('.', ',') +
-    '°'+(res.resolution?' · grid '+(res.resolution===.25?'0,25°':'1°'):'')+'</small>'
+    '°'+(res.resolution?' · grid '+resolutionText(res.resolution):'')+'</small>'
   probe.hidden = false
   const left = cx + 14 + probe.offsetWidth > w ? cx - probe.offsetWidth - 12 : cx + 14
   const top = cy - probe.offsetHeight - 10 < 8 ? cy + 16 : cy - probe.offsetHeight - 10
@@ -102,7 +102,7 @@ function field() {
   }
   const [title, unit, idx, key, regularBreaks, colors, fieldName] = layers[layer]
   const worldBreaks={0:[0,10,20,35,55,80,120],1:[0,.5,2,5,10,25,60],2:[-50,-30,-10,0,15,30,45],5:[950,975,990,1010,1020,1040,1060]}
-  const breaks=worldMode()?(worldBreaks[layer]||regularBreaks):regularBreaks
+  const breaks=(worldMode()||model==='gfs')?(worldBreaks[layer]||regularBreaks):regularBreaks
   const rgb = colors.map((s) =>
     s
       .slice(1)
@@ -110,7 +110,8 @@ function field() {
       .map((n) => parseInt(n, 16)),
   )
   tilePalette={fieldName,breaks,rgb}
-  const o = offset(times[step])
+  const drawing=worldMode()?worldOverviewAt(times[step]):grid
+  const o = offset(times[step],drawing)
   document.querySelectorAll('#layers button').forEach((el, i) => {
     const ok = hasLayer(i)
     el.disabled = !ok
@@ -127,14 +128,14 @@ function field() {
     '</span><div class="strip" style="background:linear-gradient(90deg,' +
     colors.join(',') +
     ')"></div><div class="numbers">' +
-    breaks.map((v,i) => '<div>' + (worldMode() ? num(v)+(i===breaks.length-1&&[0,1].includes(layer)?'+':'') : fmt(v, layer)) + '</div>').join('') +
+    breaks.map((v,i) => '<div>' + ((worldMode()||model==='gfs') ? num(v)+(i===breaks.length-1&&[0,1].includes(layer)?'+':'') : fmt(v, layer)) + '</div>').join('') +
     '</div>'
-  const {nx,ny}=shapeOf(model), N=nx*ny
+  const {nx,ny}=dataShape(drawing), N=nx*ny
   if(sheet.width!==nx||sheet.height!==ny){sheet.width=nx;sheet.height=ny}
   const ctx = sheet.getContext('2d'),
     im = ctx.createImageData(nx, ny)
-  const stride = grid.meta.count * N,
-    arr = grid.values
+  const stride = drawing.meta.count * N,
+    arr = drawing.values
   const uIdx = fieldIndex('wind_u_component_10m'),
     vIdx = fieldIndex('wind_v_component_10m')
   wind = [arr.subarray(o + stride * uIdx, o + stride * uIdx + N), arr.subarray(o + stride * vIdx, o + stride * vIdx + N)]
@@ -157,20 +158,20 @@ function weatherTileSheet(d,t) {
   const key=layer+'|'+t
   if(d.paintKey===key)return d.paintSheet
   const {fieldName,breaks,rgb}=tilePalette
-  const o=offset(t,d), n=61, N=n*n, stride=N*4
+  const {nx,ny}=dataShape(d), o=offset(t,d), N=nx*ny, stride=N*d.meta.count
   if(o<0)return null
   const fIdx=d.meta.fields.indexOf(fieldName)
   if(fieldName!=='wind'&&fIdx<0)return null
   const canvas=d.paintSheet||document.createElement('canvas')
-  canvas.width=canvas.height=n
-  const ctx=canvas.getContext('2d'), im=ctx.createImageData(n,n)
+  canvas.width=nx;canvas.height=ny
+  const ctx=canvas.getContext('2d'), im=ctx.createImageData(nx,ny)
   for(let i=0;i<N;i++){
     const v=fieldName==='wind'?Math.hypot(d.values[o+3*stride+i],d.values[o+4*stride+i])*.36:
       gridValue(fieldName,d.values[o+fIdx*stride+i])
     if(!Number.isFinite(v))continue
     let j=0;while(j<breaks.length-2&&v>breaks[j+1])j++
     const f=clamp((v-breaks[j])/(breaks[j+1]-breaks[j]),0,1)
-    const pos=((n-1-Math.floor(i/n))*n+i%n)*4
+    const pos=((ny-1-Math.floor(i/nx))*nx+i%nx)*4
     for(let c=0;c<3;c++)im.data[pos+c]=rgb[j][c]+f*(rgb[j+1][c]-rgb[j][c])
     im.data[pos+3]=255
   }
@@ -232,12 +233,17 @@ function terrain() {
       const d=cachedWeather(spec), fine=d&&weatherTileSheet(d,times[step])
       if(fine)c.drawImage(fine,.5,.5,60,60,xpos(d.shape.west),ypos(d.shape.south+15),k*15,k*15)
     }
+    const regional=worldRegionalAt({lon,lat},times[step]), fine=regional&&weatherTileSheet(regional,times[step])
+    if(fine){
+      const g=dataShape(regional)
+      c.drawImage(fine,.5,.5,g.nx-1,g.ny-1,xpos(g.west),ypos(g.north),k*(g.east-g.west),ypos(g.south)-ypos(g.north))
+    }
   } else if (lastMap) {
-    // Proyeksi grid lintang reguler ke Mercator per pita, dengan tepi setengah sel.
-    for (let j = 0; j < ny - 1; j += 4) {
-      const top = ypos(T - j / 4),
-        bottom = ypos(T - (j + 4) / 4)
-      c.drawImage(sheet, 0.5, j + 0.5, nx - 1, 4, xpos(W), top, k * (E - W), bottom - top + 0.6)
+    // Resampling Mercator per pita; potong pita terakhir agar grid .13 tetap tepat.
+    const g=dataShape(grid)
+    for (let j = 0; j < g.ny - 1; j += 4) {
+      const cells=Math.min(4,g.ny-1-j),top=ypos(g.north-j*g.res),bottom=ypos(g.north-(j+cells)*g.res)
+      c.drawImage(sheet,.5,j+.5,g.nx-1,cells,xpos(g.west),top,k*(g.east-g.west),bottom-top+.4)
     }
   }
   c.restore()
@@ -429,7 +435,7 @@ function flow(now) {
   air.beginPath()
   for (const p of dots) {
     if (--p.age < 0 || p.x < 0 || p.x >= w || p.y < 0 || p.y >= h) resetDot(p)
-    const g=shapeOf(model),nx=g.nx,ny=g.ny
+    const g=worldMode()?WORLD:dataShape(grid),nx=g.nx,ny=g.ny
     const x = (lon + (p.x - w / 2) / k - g.west) / g.res,
       y = (inv(merc(lat) - (p.y - h / 2) / k) - g.south) / g.res
     if (x < 0 || y < 0 || x >= nx - 1 || y >= ny - 1) continue

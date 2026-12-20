@@ -7,7 +7,7 @@ from pathlib import Path
 import unittest
 import numpy as np
 from playwright.sync_api import sync_playwright
-from backend import global_grid as g
+from backend import global_grid as g, gfs_open as om, rolling as rolling
 
 ROOT=Path(__file__).resolve().parents[1]/'frontend'
 BASE='https://global-uji.invalid/'
@@ -20,22 +20,38 @@ class TestWorld(unittest.TestCase):
         cls.browser=cls.pw.chromium.launch(executable_path=os.getenv('CHROMIUM'),
                     args=['--disable-gpu','--disable-dev-shm-usage'])
         times=g.window(NOW)
-        a=np.empty((8,28,g.OY,g.OX),dtype='<i2')
-        for j,v in enumerate([20,1,70,3,4,60,1010,100]):
-            a[j]=v*10
+        cycle=NOW//21600*21600
+        end=max(times[-1],int(rolling.window(NOW,3)[-1]))+g.STEP
+        a=np.empty((10,8,g.OY,g.OX),dtype='<i2')
+        for j,v in enumerate([20,1,70,3,4,60,1010,100,1500,80]):
+            a[j]=v*rolling.FIELD_SPECS[g.FIELDS[j]]['scale']
         a[0,:,0:90,:]=-100
         cls.blob=gzip.compress(a.tobytes(),compresslevel=1)
         digest=hashlib.sha256(cls.blob).hexdigest()
-        cls.meta=dict(version=2,source='NOAA GFS',bounds=g.BOUNDS,width=g.OX,height=g.OY,
-                      built=NOW,run=(NOW-g.STEP)//g.STEP*g.STEP,cycleEnd=times[-1]+g.STEP,
-                      first=times[0],count=28,step=6,fields=list(g.FIELDS),missing=-32768,
-                      file='world-'+digest[:16]+'.bin',sha256=digest,
+        cls.meta=dict(version=3,source=om.SOURCE,method=om.METHOD,domains=om.DOMAINS_BY_FIELD,
+                      bounds=g.BOUNDS,width=g.OX,height=g.OY,built=NOW,run=cycle,cycleEnd=end,
+                      first=times[0],count=56,step=3,fields=g.FIELDS,missing=-32768,
                       resolution=.25,tileSize=15,tileCells=61,overviewMethod='sample-exact-node')
-        tile=np.empty((8,4,61,61),dtype='<i2')
-        for j,v in enumerate([23,2,75,3,4,60,1010,100]): tile[j]=v*10
+        tile=np.empty((10,8,61,61),dtype='<i2')
+        for j,v in enumerate([23,2,75,3,4,60,1010,100,1800,90]):tile[j]=v*rolling.FIELD_SPECS[g.FIELDS[j]]['scale']
         cls.tile=gzip.compress(tile.tobytes(),compresslevel=1)
         h=hashlib.sha256(cls.tile).hexdigest()
-        cls.meta['days']=[dict(first=times[4*i],hashes=[h]*288) for i in range(7)]
+        cls.meta['days']=[dict(first=times[8*i],hashes=[h]*288,overview=digest,cycles=g.cycle_list(times[8*i],cycle)) for i in range(7)]
+        models={}
+        for key,step in rolling.STEPS.items():
+            tt=rolling.window(NOW,step)
+            meta=dict(first=int(tt[0]),count=len(tt),step=step,run=cycle,cycleEnd=end,
+                      fields=rolling.model_fields(key),missing=-32768,sha256='a'*64,file=key+'-'+'a'*16+'.bin')
+            if key=='gfs':
+                shape=(10,len(tt),g.RNY,g.RNX)
+                arr=np.empty(shape,dtype='<i2')
+                for j,v in enumerate([27,3,75,3,4,60,1010,100,2000,100]):arr[j]=v*rolling.FIELD_SPECS[g.FIELDS[j]]['scale']
+                cls.reg=gzip.compress(arr.tobytes(),compresslevel=1)
+                digest2=hashlib.sha256(cls.reg).hexdigest()
+                meta.update(om.REGIONAL_GRID,source=om.SOURCE,method=om.METHOD,domains=om.DOMAINS_BY_FIELD,
+                            cycles=[om.cycle_for(t,cycle) for t in tt],sha256=digest2,file='gfs-'+digest2[:16]+'.bin')
+            models[key]=meta
+        cls.regmeta=dict(version=4,built=NOW,bounds=[90,-16,146,12],width=225,height=113,models=models)
 
     @classmethod
     def tearDownClass(cls):
@@ -52,10 +68,14 @@ class TestWorld(unittest.TestCase):
             url=r.request.url.split('?')[0]
             if url==BASE+'global-data/index.json' and available:
                 return r.fulfill(status=200,body=json.dumps(self.meta),content_type='application/json')
-            if url==BASE+'global-data/'+self.meta['file'] and available:
+            if url.startswith(BASE+'global-data/overview/') and available:
                 return r.fulfill(status=200,body=self.blob,content_type='application/octet-stream')
             if url.startswith(BASE+'global-data/tiles/') and available:
                 return r.fulfill(status=200,body=self.tile,content_type='application/octet-stream') if tiles_available else r.fulfill(status=404,body='missing')
+            if url==BASE+'rolling-data/index.json' and available:
+                return r.fulfill(status=200,body=json.dumps(self.regmeta),content_type='application/json')
+            if url==BASE+'rolling-data/'+self.regmeta['models']['gfs']['file'] and available:
+                return r.fulfill(status=200,body=self.reg,content_type='application/octet-stream')
             if url.startswith(BASE):
                 path=ROOT/(url[len(BASE):] or 'index.html')
                 if path.is_file() and path.resolve().is_relative_to(ROOT):
@@ -72,8 +92,8 @@ class TestWorld(unittest.TestCase):
         self.assertEqual(p.input_value('#model'),'world')
         self.assertIn('UTC',p.inner_text('#when'))
         self.assertEqual(p.input_value('#time'),p.evaluate('String(step)'))
-        self.assertTrue(p.locator('#layers [data-index="7"]').is_disabled())
-        self.assertTrue(p.locator('#layers [data-index="8"]').is_disabled())
+        self.assertFalse(p.locator('#layers [data-index="7"]').is_disabled())
+        self.assertFalse(p.locator('#layers [data-index="8"]').is_disabled())
         self.assertEqual(p.evaluate("fromGrid({lat:40,lon:-100},times[step])[0]"),20)
         self.assertEqual(p.evaluate("fromGrid({lat:-40,lon:100},times[step])[0]"),-10)
         self.assertEqual(p.evaluate("fromGrid({lat:0,lon:-100},times[step])[3]"),18)
@@ -81,11 +101,17 @@ class TestWorld(unittest.TestCase):
         self.assertIn('Titik global',p.inner_text('#summary'))
         # Zoom jauh tidak meminta tile; setelah zoom, tile harian dimuat dan nilai berubah.
         self.assertEqual(p.evaluate('weatherCache.size'),0)
+        self.assertEqual(p.evaluate('grid.overviews.size'),1)
         p.evaluate('z=6;lon=-90;lat=35;paint()')
         p.wait_for_function("weatherTileAt(selected,times[step]) && rows[step]?.resolution===.25")
         self.assertEqual(p.evaluate('rows[step][0]'),23)
         self.assertIn('0,25°',p.inner_text('#source'))
         p.wait_for_function("times.every(t=>weatherTileAt(selected,t))")
+        p.evaluate("z=10;lon=110;lat=-3;pickPoint(xpos(110),ypos(-3));paint()")
+        p.wait_for_function("autoRegional && rows[step]?.resolution===.13")
+        self.assertEqual(p.evaluate('rows[step][0]'),27)
+        self.assertEqual(p.evaluate('rows[step][9]'),2000)
+        self.assertIn('0,13°',p.inner_text('#source'))
         p.evaluate('focusMap(true)')
         p.wait_for_function("rows[step]?.resolution===1")
         p.click('#extra')
@@ -94,6 +120,8 @@ class TestWorld(unittest.TestCase):
         p.click('#national')
         self.assertEqual(p.input_value('#model'),'gfs')
         self.assertIn('WIB',p.inner_text('#when'))
+        p.wait_for_function("grid?.key==='gfs' && grid.shape.res===.13")
+        self.assertEqual(p.evaluate('rows[step][0]'),27)
 
     def test_tile_failure_keeps_overview(self):
         p=self.page(available=True,tiles_available=False)

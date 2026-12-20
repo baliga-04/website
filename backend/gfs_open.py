@@ -1,0 +1,150 @@
+"""Open-Meteo Open Data: dua domain, satu siklus dan resampling untuk dua grid.
+Metode dan range reader mengikuti benchmark aktual; tidak menyimpan OM mentah.
+"""
+import time, math
+from datetime import datetime, timezone
+import numpy as np
+import scipy.special
+import fsspec
+from omfiles import OmFileReader
+from .sumber import Ranges, session
+from .rolling import FIELD_SPECS, model_fields
+H=3600; D=86400; S=3*H; F=model_fields('gfs')
+D13='ncep_gfs013';D25='ncep_gfs025'
+PRIMARY=[f for f in F if f not in ['pressure_msl','cape','convective_inhibition']]
+ALT=[f for f in F if f not in PRIMARY]
+ACC=['precipitation','shortwave_radiation']
+ROOT='https://openmeteo.s3.us-west-2.amazonaws.com/'
+# Native full Gaussian grid: exact Legendre-root latitudes; longitude spacing 360/3072.
+LAT13=np.degrees(np.arcsin(scipy.special.roots_legendre(1536)[0]))
+assert abs(LAT13[0]+89.912125)<.003
+LON13=-180+np.arange(3072)*360/3072
+LAT25=-90+np.arange(721)*.25;LON25=-180+np.arange(1440)*.25
+GLAT=LAT25;GLON=np.r_[LON25,180]
+RLAT=-16+np.arange(math.ceil(28/.13)+1)*.13
+RLON=90+np.arange(math.ceil(56/.13)+1)*.13
+def nearest(centers,target):
+ i=np.searchsorted(centers,target).clip(1,len(centers)-1);return np.where(np.abs(centers[i]-target)<np.abs(centers[i-1]-target),i,i-1)
+def lonidx(lons,target):
+ return np.rint((target+180)*len(lons)/360).astype(int)%len(lons)
+IDX={}
+for domain,lat,lon in [(D13,LAT13,LON13),(D25,LAT25,LON25)]:
+ IDX[domain]=(nearest(lat,GLAT),lonidx(lon,GLON),nearest(lat,RLAT),lonidx(lon,RLON))
+def iso(t):return datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+def url(domain,cycle,valid):
+ c=datetime.fromtimestamp(cycle,timezone.utc);v=datetime.fromtimestamp(valid,timezone.utc)
+ return ROOT+f'data_spatial/{domain}/{c:%Y/%m/%d/%H00Z}/{v:%Y-%m-%dT%H%M}.om'
+def read_file(domain,cycle,valid,fields,global_requested=True):
+ t=time.monotonic();bytes_=0;gets=0;heads=0
+ def hook(r,*args,**kwargs):
+  nonlocal bytes_,gets,heads
+  if r.request.method=='GET' and r.status_code==206:
+   bytes_+=int(r.headers.get('Content-Length','0'));gets+=1
+  elif r.request.method=='HEAD':heads+=1
+  return r
+ gy,gx,ry,rx=IDX[domain]
+ out={}; details={}
+ with session() as s:
+  s.hooks['response'].append(hook)
+  u=url(domain,cycle,valid);fs=Ranges(u,s)
+  with OmFileReader(fsspec.core.OpenFile(fs,u,mode='rb')) as root:
+   for f in fields:
+    tick=time.monotonic();x=root.get_child_by_name(f)
+    if x is None or tuple(x.shape)!=((1536,3072) if domain==D13 else (721,1440)):
+     raise ValueError('Field/shape tidak sesuai: '+f)
+    if global_requested:
+     a=x[:,:]
+     g=a[np.ix_(gy,gx)]
+     r=a[np.ix_(ry,rx)]
+    else:
+     a=x[int(ry.min()):int(ry.max())+1,int(rx.min()):int(rx.max())+1]
+     g=None;r=a[np.ix_(ry-ry.min(),rx-rx.min())]
+    if not np.isfinite(r).all() or (g is not None and not np.isfinite(g).all()):
+     raise ValueError(f'Nilai hilang {domain} {f} {iso(valid)}')
+    out[f]=(g,r);details[f]=dict(seconds=round(time.monotonic()-tick,3),source_shape=list(x.shape),scale=float(x.scale_factor))
+ return out,dict(domain=domain,cycle=iso(cycle),valid=iso(valid),url=u,source_object_bytes=fs.length,transfer_bytes=bytes_,get_requests=gets,head_requests=heads,wall_seconds=time.monotonic()-t,fields=details)
+def quant(f,v):
+ spec=FIELD_SPECS[f];lo,hi=spec['lo'],spec['hi']
+ lo_v=float(v.min());hi_v=float(v.max())
+ if not np.isfinite(v).all() or lo_v<lo or hi_v>hi:
+  raise ValueError(f'{f} range {lo_v}..{hi_v}, beyond {lo}..{hi}')
+ q={}
+ if f in ['cape','shortwave_radiation']:
+  mask=v<-5;q.update(masked=int(mask.sum()),roundedToZero=int(((v<0)&~mask).sum()))
+ else:mask=None
+ if f=='convective_inhibition':q.update(negative=int((v<0).sum()),positive=int((v>0).sum()))
+ value=np.clip(v,spec.get('clip_min',lo),spec.get('clip_max',hi))
+ qv=np.rint(value*spec['scale'])
+ if qv.min()<=-32768 or qv.max()>32767:raise ValueError('int16 overflow')
+ qv=qv.astype('<i2')
+ if mask is not None:
+  if mask.all():raise ValueError(f"{f} kosong satu frame")
+  qv[mask]=-32768
+ return qv,dict(min=lo_v,max=hi_v,**q)
+def aggregate(f,a):
+ if f=='precipitation':
+  for x in a:
+   if x.min()<-.2 or x.max()>1500:raise ValueError('Hujan per jam di luar rentang')
+  return sum(np.maximum(x,0) for x in a)
+ for x in a:
+  if x.min()<-50 or x.max()>1600:raise ValueError("Radiasi per jam di luar rentang")
+ invalid=np.logical_or.reduce([x<-5 for x in a])
+ return np.where(invalid,-6,sum(np.maximum(x,0) for x in a)/3)
+
+def frame(valid,ref,executor,global_requested=True):
+ tick=time.monotonic();cycle=cycle_for(valid,ref)
+ # All 3 hourly values from one common cycle; valid hour 3 or >=6.
+ jobs=[(D13,cycle,valid,PRIMARY),(D25,cycle,valid,ALT),(D13,cycle,valid-H,ACC),(D13,cycle,valid-2*H,ACC)]
+ results=list(executor.map(lambda x:read_file(*x,global_requested),jobs))
+ main={**results[0][0],**results[1][0]}
+ # Hujan jumlah 3 jam, radiasi mean tiga interval hourly.
+ for f in ACC:
+  arrays=[main[f],results[2][0][f],results[3][0][f]]
+  main[f]=tuple(aggregate(f,[x[i] for x in arrays]) if all(x[i] is not None for x in arrays) else None for i in (0,1))
+ qg=[];qr=[];qc={}
+ for f in F:
+  g,r=main[f]; encoded_r,qcr=quant(f,r);qr.append(encoded_r)
+  if g is not None:
+   encoded_g,qcg=quant(f,g);qg.append(encoded_g)
+   # 0.13 vs 0.25 common nodes every 3.25 deg. Same interpolation rule + source.
+   gcommon=encoded_g[np.ix_(np.arange(9)*13+296,np.arange(18)*13+1080)]
+   rcommon=encoded_r[np.ix_(np.arange(9)*25,np.arange(18)*25)]
+   if not np.array_equal(gcommon,rcommon):raise ValueError('Shared grid point mismatch '+f)
+  else:qcg=None
+  qc[f]={'global':qcg,'regional':qcr}
+ files=[r[1] for r in results]
+ stats=dict(valid=iso(valid),cycle=iso(cycle),global_requested=global_requested,wall_seconds=time.monotonic()-tick,transfer_bytes=sum(r['transfer_bytes'] for r in files),get_requests=sum(r['get_requests'] for r in files),fields=qc,files=files,coincident_points=(162 if global_requested else 0))
+ print('FRAME',stats['valid'],'cycle',stats['cycle'],'global',global_requested,'MB',round(stats['transfer_bytes']/1e6,2),'seconds',round(stats['wall_seconds'],2),flush=True)
+ return np.stack(qg) if qg else None,np.stack(qr),stats["transfer_bytes"]
+
+DOMAINS_BY_FIELD = {f: D13 if f in PRIMARY else D25 for f in F}
+REGIONAL_GRID = dict(width=len(RLON),height=len(RLAT),resolution=.13,
+                     bounds=[90,-16,146.03,12.08])
+SOURCE = 'Open-Meteo GFS'
+METHOD = 'om-spatial-gaussian-nearest-3h-v1'
+
+def cycle_for(valid, ref):
+    return min(ref, (int(valid)-1)//(6*H)*(6*H))
+
+def choose_cycle(now, times):
+    # Gunakan hanya latest yang lengkap di kedua domain. Jika publikasi asinkron,
+    # tunggu singkat; jangan mencampur siklus atau menulis paket setengah lengkap.
+    for attempt in range(3):
+        meta = {}
+        for domain in (D13,D25):
+            with session() as s:
+                r=s.get(ROOT+f'data_spatial/{domain}/latest.json',timeout=35)
+                r.raise_for_status(); meta[domain]=r.json()
+        refs=[int(datetime.fromisoformat(meta[d]['reference_time'].replace('Z','+00:00')).timestamp()) for d in (D13,D25)]
+        ref=refs[0]
+        if refs[0]==refs[1] and ref%21600==0 and 0<=now-ref<30*H:
+            if not set(PRIMARY)<=set(meta[D13]['variables']) or not set(ALT)<=set(meta[D25]['variables']):
+                raise ValueError('Parameter GFS tidak lengkap')
+            # Tiga sampel per interval hujan/radiasi, termasuk dua jam sebelumnya.
+            for domain in (D13,D25):
+                coverage=set(meta[domain]['valid_times'])
+                if any(iso(int(t-i*H)) not in coverage for t in times if t>ref for i in (range(3) if domain==D13 else (0,))):
+                    raise ValueError('Cakupan GFS tidak lengkap')
+            return ref
+        if attempt<2: time.sleep(30)
+    raise RuntimeError('Siklus GFS013/025 belum sama dan lengkap; pertahankan publikasi sebelumnya')

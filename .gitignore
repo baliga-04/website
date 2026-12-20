@@ -18,3 +18,6 @@ venv/
 /frontend/rolling-data/
 
 /frontend/global-data/
+
+/_gfs_history/
+/_gfs_prior/

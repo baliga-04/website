@@ -1,9 +1,8 @@
-"""GFS 0,25° dari GRIB2 NOAA. Ambil hanya message variabel terpilih via HTTP Range.
-Produk global 7 tanggal UTC, 6 jam, tiles harian dan overview 1°. Tidak menulis GRIB mentah ke disk.
+"""GFS Open-Meteo 0,25° global dan 0,13° regional dalam satu snapshot.
+Overview/tiles per hari UTC; cache hanya hari historis dengan asal siklus identik.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 import gzip
 import hashlib
 import json
@@ -12,308 +11,216 @@ import re
 import shutil
 import tempfile
 import time
-from urllib.request import Request, urlopen
-
 import numpy as np
+from . import gfs_open as om, rolling as r
 
-ROOT = Path(__file__).resolve().parents[1]
-AWS = 'https://noaa-gfs-bdp-pds.s3.amazonaws.com/'
-H, D, STEP = 3600, 86400, 6 * 3600
-# +180 adalah salinan kolom -180, untuk interpolasi mulus di batas dateline.
-NX, NY = 1441, 721
-OX, OY = 361, 181
+ROOT = r.ROOT
+H, D, STEP = 3600, 86400, 10800
+NX, NY, OX, OY = 1441, 721, 361, 181
 TILE, CELLS, COLS, ROWS = 15, 61, 24, 12
-DAYS, COUNT = 7, 28
-BOUNDS = [-180, -90, 180, 90]
-FIELDS = {
-    'temperature_2m': ('TMP', '2 m above ground', -95, 75),
-    'precipitation': ('APCP', 'surface', 0, 1500),
-    'relative_humidity_2m': ('RH', '2 m above ground', 0, 100),
-    'wind_u_component_10m': ('UGRD', '10 m above ground', -180, 180),
-    'wind_v_component_10m': ('VGRD', '10 m above ground', -180, 180),
-    'cloud_cover': ('TCDC', 'entire atmosphere', 0, 100),
-    'pressure_msl': ('PRMSL', 'mean sea level', 850, 1100),
-    'shortwave_radiation': ('DSWRF', 'surface', 0, 1600),
-}
-CAP = 350_000_000  # batas keseluruhan global (overview + tile + katalog)
-MAX_AGE = 30 * H
-
+DAYS, PER_DAY, COUNT = 7, 8, 56
+BOUNDS = [-180,-90,180,90]
+FIELDS = list(om.F)
+CAP = 450_000_000
+RNY,RNX=len(om.RLAT),len(om.RLON)
+CACHE_SCHEMA=om.METHOD
+HASH=re.compile(r'[a-f0-9]{64}')
 
 def window(now):
-    start = int(now) // D * D - 3 * D
-    return list(range(start, start + DAYS * D, STEP))
+    first=int(now)//D*D-3*D
+    return list(range(first,first+DAYS*D,STEP))
 
-
-def file_url(cycle, lead):
-    t = datetime.fromtimestamp(cycle,timezone.utc)
-    return AWS+f'gfs.{t:%Y%m%d}/{t:%H}/atmos/gfs.t{t:%H}z.pgrb2.0p25.f{lead:03d}'
-
-
-def plan(valid, cycle):
-    # Masa lampau: prakiraan 6 jam dari siklus sebelumnya, bukan observasi.
-    if valid <= cycle:
-        return valid-STEP, 6
-    return cycle, (valid-cycle)//H
-
-
-def retrieve(url, start=None, end=None):
-    headers={'User-Agent':'ITERA-PetaCuaca/1.0', 'Accept-Encoding':'identity'}
-    if start is not None:
-        headers['Range']=f'bytes={start}-{end-1}'
-    req=Request(url,headers=headers)
-    for attempt in range(3):
-        try:
-            with urlopen(req,timeout=35) as r:
-                if start is not None:
-                    if r.status!=206 or not re.fullmatch(f'bytes {start}-{end-1}/[0-9]+',r.headers.get('Content-Range','')):
-                        raise ValueError('Sumber tidak mengembalikan range yang diminta')
-                    size=end-start
-                else:
-                    size=1_000_000
-                data=r.read(size+1)
-            if (start is not None and len(data)!=size) or len(data)>size:
-                raise ValueError('Panjang respons tidak sesuai')
-            return data
-        except (OSError,ValueError) as e:
-            if attempt==2: raise
-            time.sleep(attempt+1)
-
-
-def ranges(index, lead):
-    entries=[]
-    for line in index.decode('ascii').splitlines():
-        parts=line.split(':')
-        if len(parts)>=7 and parts[1].isdigit():
-            entries.append((int(parts[1]),*parts[3:6]))
-    if len(entries)<10 or any(a[0]>=b[0] for a,b in zip(entries,entries[1:])):
-        raise ValueError('Indeks GRIB tidak lengkap atau offset ganda')
-    selected={}
-    for field,(var,level,_,_) in FIELDS.items():
-        phrase=f'{lead} hour fcst'
-        if field=='precipitation': phrase=f'{lead-6}-{lead} hour acc fcst'
-        elif field=='shortwave_radiation': phrase=f'{lead-6}-{lead} hour ave fcst'
-        # Pada f006 GFS dapat menyediakan dua pesan akumulasi identik (interval
-        # enam jam dan sejak awal siklus); pilih pertama dengan interval tepat.
-        for i,(offset,v,l,p) in enumerate(entries[:-1]):
-            if (v,l,p)==(var,level,phrase):
-                end=entries[i+1][0]
-                if not 16<end-offset<8_000_000:
-                    raise ValueError('Ukuran message GRIB tidak wajar')
-                selected[field]=(offset,end)
-                break
-        if field not in selected:
-            raise ValueError(f'Tidak ada {field} dengan interval {phrase}')
-    return selected
-
-
-def decode(message, field, cycle, lead):
-    import eccodes as ec
-    g=ec.codes_new_from_message(message)
-    try:
-        if ec.codes_get(g,'gridType')!='regular_ll' or (ec.codes_get_long(g,'Ni'),ec.codes_get_long(g,'Nj'))!=(NX-1,NY):
-            raise ValueError('Grid GFS global asli bukan 1440 × 721')
-        init=datetime.fromtimestamp(cycle,timezone.utc)
-        valid=datetime.fromtimestamp(cycle+lead*H,timezone.utc)
-        for key,val in [('dataDate',int(init.strftime('%Y%m%d'))),('dataTime',int(init.strftime('%H%M'))),
-                        ('validityDate',int(valid.strftime('%Y%m%d'))),('validityTime',int(valid.strftime('%H%M'))),
-                        ('endStep',lead)]:
-            if ec.codes_get_long(g,key)!=val: raise ValueError(f'Waktu GRIB {key} tidak cocok')
-        if field in ('precipitation','shortwave_radiation') and ec.codes_get_long(g,'startStep')!=lead-6:
-            raise ValueError('Interval hujan/radiasi tidak cocok')
-        if ec.codes_get_long(g,'numberOfMissing')!=0:
-            raise ValueError('Message GRIB memuat sel kosong')
-        for key,val in [('latitudeOfFirstGridPointInDegrees',90),
-                        ('latitudeOfLastGridPointInDegrees',-90),
-                        ('longitudeOfFirstGridPointInDegrees',0),
-                        ('longitudeOfLastGridPointInDegrees',359.75),
-                        ('iDirectionIncrementInDegrees',.25),('jDirectionIncrementInDegrees',.25),
-                        ('iScansNegatively',0),('jScansPositively',0),
-                        ('jPointsAreConsecutive',0),('alternativeRowScanning',0)]:
-            if abs(float(ec.codes_get(g,key))-val)>1e-6:
-                raise ValueError(f'Koordinat / scan GRIB tidak cocok: {key}')
-        v=ec.codes_get_values(g)
-        if v.size!=(NX-1)*NY: raise ValueError('Jumlah grid salah')
-        units=ec.codes_get(g,'units')
-        if field=='temperature_2m':
-            if units!='K': raise ValueError(f'Satuan suhu {units}')
-            v=v-273.15
-        elif field=='pressure_msl':
-            if units!='Pa': raise ValueError(f'Satuan tekanan {units}')
-            v=v/100
-        elif field=='precipitation':
-            if units=='m': v=v*1000
-            elif units not in ('kg m**-2','kg m-2','mm'): raise ValueError(f'Satuan hujan {units}')
-        elif field in ('relative_humidity_2m','cloud_cover'):
-            if units!='%': raise ValueError(f'Satuan persentase {units}')
-        elif field.startswith('wind_'):
-            if units not in ('m s**-1','m s-1','m/s'): raise ValueError(f'Satuan angin {units}')
-        elif field=='shortwave_radiation':
-            if units not in ('W m**-2','W m-2','W/m**2'): raise ValueError(f'Satuan radiasi {units}')
-        a=np.empty((NY,NX),dtype='f4')
-        a[:,:-1]=np.roll(v.reshape(NY,NX-1)[::-1],(NX-1)//2,axis=1)
-        a[:,-1]=a[:,0]
-        return a
-    finally:
-        ec.codes_release(g)
-
-
-def choose_cycle(now, times, get=retrieve):
-    # Beri waktu penerbitan minimal 6 jam; pastikan lead terakhir sudah tersedia.
-    first=(int(now)-STEP)//STEP*STEP
-    for candidate in range(first,first-3*STEP,-STEP):
-        try:
-            lead=(times[-1]-candidate)//H
-            ranges(get(file_url(candidate,lead)+'.idx'),lead)
-            return candidate
-        except (OSError,ValueError) as e:
-            print('Siklus belum siap',candidate,str(e)[:120],flush=True)
-    raise RuntimeError('Tidak ada siklus GFS global lengkap yang baru')
-
-
-def read_frame(valid, cycle, get=retrieve, decoder=decode):
-    init,lead=plan(valid,cycle)
-    url=file_url(init,lead)
-    selected=ranges(get(url+'.idx'),lead)
-    a=[]
-    for field,(start,end) in selected.items():
-        data=get(url,start,end)
-        if not data.startswith(b'GRIB') or data[-4:]!=b'7777':
-            raise ValueError('Message bukan GRIB2 utuh')
-        a.append(encode(field,decoder(data,field,init,lead)))
-    return np.stack(a)
-
-
-def encode(field,a):
-    _,_,lo,hi=FIELDS[field]
-    if a.shape!=(NY,NX) or not np.isfinite(a).all():
-        raise ValueError(f'{field} grid tidak lengkap')
-    tolerance=1 if field in ('relative_humidity_2m','cloud_cover','shortwave_radiation') else .1 if field=='precipitation' else 0
-    if a.min()<lo-tolerance or a.max()>hi+tolerance:
-        raise ValueError(f'{field} di luar batas: {a.min()}, {a.max()}')
-    return np.rint(np.clip(a,lo,hi)*10).astype('<i2')
-
-
-def tile_name(day, x, y, digest):
+def tile_name(day,x,y,digest):
     return f'tiles/{day}/{y:02d}-{x:02d}-{digest[:16]}.bin'
 
+def overview_name(day,digest):
+    return f'overview/{day}-{digest[:16]}.bin'
 
-def put(folder, raw, filename):
+def put(folder,raw,filename):
     blob=gzip.compress(raw,compresslevel=3,mtime=0)
     digest=hashlib.sha256(blob).hexdigest()
-    path=folder/filename(digest)
-    path.parent.mkdir(parents=True,exist_ok=True)
+    path=folder/filename(digest); path.parent.mkdir(parents=True,exist_ok=True)
     path.write_bytes(blob)
-    return digest, len(blob)
+    return digest,len(blob)
 
-
-def get_block(path, digest, shape):
-    raw=path.read_bytes()
-    if hashlib.sha256(raw).hexdigest()!=digest: raise ValueError(f'Hash tidak cocok: {path.name}')
+def block(path,digest,shape):
+    if not isinstance(digest,str) or not HASH.fullmatch(digest):
+        raise ValueError('Hash tidak valid')
+    blob=path.read_bytes()
+    if hashlib.sha256(blob).hexdigest()!=digest: raise ValueError('Hash salah: '+path.name)
     size=int(np.prod(shape))*2
-    with gzip.open(path,'rb') as f:
-        data=f.read(size+1)
-    if len(data)!=size: raise ValueError('Ukuran dekompresi salah')
-    a=np.frombuffer(data,dtype='<i2').reshape(shape)
-    for (name,(_,_,lo,hi)),block in zip(FIELDS.items(),a):
-        if block.min()<lo*10 or block.max()>hi*10:
-            raise ValueError('Nilai tile tidak valid: '+name)
+    with gzip.open(path,'rb') as f: raw=f.read(size+1)
+    if len(raw)!=size: raise ValueError('Panjang data salah')
+    a=np.frombuffer(raw,dtype='<i2').reshape(shape)
+    check_values(a)
     return a
 
+def check_values(a):
+    for name,v in zip(FIELDS,a):
+        spec=r.FIELD_SPECS[name]; missing=v==-32768
+        if missing.any() and (name not in ('cape','shortwave_radiation') or missing.all(axis=(-2,-1)).any()):
+            raise ValueError('Sel kosong '+name)
+        lo=spec.get('clip_min',spec['lo'])*spec['scale']; hi=spec.get('clip_max',spec['hi'])*spec['scale']
+        if (((v<lo)|(v>hi))&~missing).any(): raise ValueError('Batas '+name)
 
-def inspect_package(folder):
-    folder=Path(folder)
-    m=json.loads((folder/'index.json').read_text())
-    if (m['version']!=2 or m['source']!='NOAA GFS' or m['bounds']!=BOUNDS or
-        (m['width'],m['height'])!=(OX,OY) or m['fields']!=list(FIELDS) or
-        m['step']!=6 or m['count']!=COUNT or m['first']!=window(m['built'])[0] or
-        m['cycleEnd']!=m['first']+COUNT*STEP or m['run']%STEP or
-        not 0<=m['built']-m['run']<MAX_AGE or m['missing']!=-32768 or
+def cycle_list(first,ref,count=PER_DAY):
+    return [om.cycle_for(first+i*STEP,ref) for i in range(count)]
+
+def verify_day(folder,d,day,regional=None):
+    """Verifikasi hari lengkap; cek seam, overview, dan titik berimpit bila regional ada."""
+    if len(day['hashes'])!=COLS*ROWS: raise ValueError('Jumlah tile salah')
+    digest=day['overview']
+    overview=block(folder/overview_name(d,digest),digest,(len(FIELDS),PER_DAY,OY,OX))
+    expected={overview_name(d,digest)}
+    if not np.array_equal(overview[...,0],overview[...,-1]): raise ValueError('Seam overview')
+    north={}
+    for y in range(ROWS):
+        west=first=None
+        for x in range(COLS):
+            digest=day['hashes'][y*COLS+x]; name=tile_name(d,x,y,digest);expected.add(name)
+            a=block(folder/name,digest,(len(FIELDS),PER_DAY,CELLS,CELLS))
+            if x==0: first=a[...,0].copy()
+            elif not np.array_equal(west,a[...,0]): raise ValueError('Seam timur/barat')
+            if x==COLS-1 and not np.array_equal(first,a[...,-1]): raise ValueError('Seam dateline')
+            if y and not np.array_equal(north[x],a[...,0,:]): raise ValueError('Seam lintang')
+            west=a[...,-1].copy();north[x]=a[...,-1,:].copy()
+            if not np.array_equal(a[:,:,::4,::4],overview[:,:,15*y:15*y+16,15*x:15*x+16]):
+                raise ValueError('Overview/tile tidak konsisten')
+            if regional is not None:
+                # .13 dan .25 berimpit tiap 3.25°; cek seluruh titik berimpit.
+                gy=np.arange(9)*13+296; gx=np.arange(18)*13+1080
+                iy=np.flatnonzero((gy>=60*y)&(gy<=60*y+60))
+                ix=np.flatnonzero((gx>=60*x)&(gx<=60*x+60))
+                if len(iy) and len(ix):
+                    for j,reg in regional.items():
+                        if not np.array_equal(a[:,j][:,gy[iy]-60*y][:,:,gx[ix]-60*x],
+                                              reg[:,iy*25][:,:,ix*25]):
+                            raise ValueError('Data regional/global berbeda pada titik berimpit')
+    return expected
+
+def inspect_package(folder,regional_data=None):
+    folder=Path(folder); m=json.loads((folder/'index.json').read_text())
+    if (m['version']!=3 or m['source']!=om.SOURCE or m['method']!=om.METHOD or
+        m['domains']!=om.DOMAINS_BY_FIELD or m['bounds']!=BOUNDS or
+        (m['width'],m['height'])!=(OX,OY) or m['fields']!=FIELDS or
+        m['step']!=3 or m['count']!=COUNT or m['first']!=window(m['built'])[0] or
+        m['cycleEnd']<m['first']+COUNT*STEP or m['run']%21600 or
+        not 0<=m['built']-m['run']<30*H or m['missing']!=-32768 or
         m['tileSize']!=TILE or m['tileCells']!=CELLS or len(m['days'])!=DAYS or
         m['resolution']!=.25 or m['overviewMethod']!='sample-exact-node'):
         raise ValueError('Katalog global tidak valid')
-    if not re.fullmatch(r'[a-f0-9]{64}',m['sha256']) or m['file']!='world-'+m['sha256'][:16]+'.bin':
-        raise ValueError('Nama overview tidak valid')
-    overview=get_block(folder/m['file'],m['sha256'],(len(FIELDS),COUNT,OY,OX))
-    expected={'index.json',m['file']}
-    if not np.array_equal(overview[...,0],overview[...,-1]): raise ValueError('Seam overview rusak')
+    expected={'index.json'}
     for d,day in enumerate(m['days']):
-        if day['first']!=m['first']+d*D or len(day['hashes'])!=COLS*ROWS:
-            raise ValueError('Hari/tile tidak lengkap')
-        prev_north={}
-        for y in range(ROWS):
-            prev_east=first_west=None
-            for x in range(COLS):
-                digest=day['hashes'][y*COLS+x]
-                if not re.fullmatch(r'[a-f0-9]{64}',digest): raise ValueError('Hash tile tidak valid')
-                name=tile_name(d,x,y,digest); expected.add(name)
-                a=get_block(folder/name,digest,(len(FIELDS),4,CELLS,CELLS))
-                if x==0: first_west=a[...,0].copy()
-                elif not np.array_equal(prev_east,a[...,0]): raise ValueError('Seam timur/barat rusak')
-                if x==COLS-1 and not np.array_equal(first_west,a[...,-1]): raise ValueError('Seam dateline rusak')
-                if y and not np.array_equal(prev_north[x],a[...,0,:]): raise ValueError('Seam lintang rusak')
-                prev_east=a[...,-1].copy(); prev_north[x]=a[...,-1,:].copy()
-                if not np.array_equal(a[:,:,::4,::4],overview[:,4*d:4*d+4,15*y:15*y+16,15*x:15*x+16]):
-                    raise ValueError('Overview dan tile tidak konsisten')
+        first=m['first']+d*D
+        if day['first']!=first or day['cycles']!=cycle_list(first,m['run']):
+            raise ValueError('Asal siklus/hari salah')
+        reg={j:regional_data[t] for j,t in enumerate(range(first,first+D,STEP)) if regional_data and t in regional_data}
+        expected|=verify_day(folder,d,day,reg)
     actual={p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()}
-    if actual!=expected: raise ValueError('Berkas hilang atau data lama tersisa')
     size=sum((folder/p).stat().st_size for p in actual)
-    if size>CAP: raise ValueError(f'Paket global melebihi {CAP} byte')
-    print(f'GFS 0,25° OK: {COUNT} frame, {DAYS*COLS*ROWS} tile-hari, {size/1e6:.2f} MB; SHA256, batas nilai, seam dan overview lulus',flush=True)
+    if actual!=expected or size>CAP:raise ValueError('Paket global tidak bersih atau terlalu besar')
+    print(f'GFS 0,25° OK: {COUNT} frame, {DAYS*ROWS*COLS} tile-hari, {size/1e6:.2f} MB; hash, seam, overview, grid berimpit lulus',flush=True)
     return m
 
+def copy_day(src,sd,dest,dd,day):
+    paths=[(overview_name(sd,day['overview']),overview_name(dd,day['overview']))]
+    for y in range(ROWS):
+        for x in range(COLS):
+            h=day['hashes'][y*COLS+x]
+            paths.append((tile_name(sd,x,y,h),tile_name(dd,x,y,h)))
+    for a,b in paths:
+        p=dest/b;p.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(src/a,p)
 
-def build(folder, now=None, reader=read_frame, cycle_selector=choose_cycle):
-    now=int(time.time()) if now is None else int(now)
-    times=window(now)
-    cycle=cycle_selector(now,times)
-    folder=Path(folder)
-    if folder.exists(): raise FileExistsError('Folder global harus baru')
-    folder.parent.mkdir(parents=True,exist_ok=True)
-    started=time.monotonic()
-    with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
-        dest=Path(tmp)
-        overview=np.empty((len(FIELDS),COUNT,OY,OX),dtype='<i2')
-        days=[]; total=0
-        # Empat frame per batch: RAM tidak bertambah sesuai panjang rolling window.
-        with ThreadPoolExecutor(max_workers=4) as ex:
-            for d in range(DAYS):
-                tick=time.monotonic()
-                day_times=times[d*4:d*4+4]
-                frames=list(ex.map(lambda t:reader(t,cycle),day_times))
-                if any(a.shape!=(len(FIELDS),NY,NX) or a.dtype!=np.dtype('<i2') for a in frames):
-                    raise ValueError('Frame global salah dimensi/tipe')
-                data=np.stack(frames,axis=1)
-                del frames
-                fetched=time.monotonic()-tick
-                # Titik 1° persis pada grid 0,25°; bukan rata-rata area.
-                overview[:,d*4:d*4+4]=data[:,:,::4,::4]
-                hashes=[]; size=0
+def cache_read(prior,first,cycles,dest,day_index):
+    if prior is None: return None
+    src=prior/str(first)
+    if not (src/'day.json').is_file(): return None
+    try:
+        m=json.loads((src/'day.json').read_text()); day=m['day']
+        if m['schema']!=CACHE_SCHEMA or day['first']!=first or day['cycles']!=cycles: return None
+        reg=block(src/'regional.bin',m['regionalHash'],(len(FIELDS),PER_DAY,RNY,RNX))
+        verify_day(src,0,day,{i:reg[:,i] for i in range(PER_DAY)})
+        copy_day(src,0,dest,day_index,day)
+        return day,reg
+    except (OSError,KeyError,TypeError,ValueError,EOFError) as e:
+        print(f'Cache {first} diabaikan: {e}',flush=True)
+        # Tidak meninggalkan file parsial ketika penyalinan gagal.
+        shutil.rmtree(dest/'tiles'/str(day_index),ignore_errors=True)
+        for p in (dest/'overview').glob(f'{day_index}-*.bin'):p.unlink()
+        return None
+
+def cache_write(target,first,day,src,d,reg):
+    if target is None: return
+    dst=target/str(first);dst.mkdir(parents=True)
+    copy_day(src,d,dst,0,day)
+    digest,_=put(dst,reg.tobytes(),lambda h:'regional.bin')
+    (dst/'day.json').write_text(json.dumps(dict(schema=CACHE_SCHEMA,day=day,regionalHash=digest)))
+
+def build_gfs(site,now,prior=None,history=None,reader=om.frame,cycle_selector=om.choose_cycle,workers=24):
+    started=time.monotonic(); global_times=window(now); regional_times=list(map(int,r.window(now,3)))
+    union=sorted(set(global_times)|set(regional_times)); cycle=cycle_selector(now,union)
+    if not 0<=now-cycle<30*H or cycle%21600: raise ValueError('Siklus tidak valid')
+    if history is not None: history.mkdir(parents=True,exist_ok=False)
+    dest=site/'global-data';dest.mkdir(); reg={};days=[];transferred=0;reused=0
+    with ThreadPoolExecutor(max_workers=workers) as network,ThreadPoolExecutor(max_workers=max(1,workers//4)) as pool:
+        for d in range(DAYS):
+            first=global_times[d*PER_DAY]; tt=global_times[d*PER_DAY:(d+1)*PER_DAY]
+            cycles=cycle_list(first,cycle)
+            cached=cache_read(prior,first,cycles,dest,d) if first+D<=cycle else None
+            if cached:
+                day,regional=cached;reused+=1
+            else:
+                result=list(pool.map(lambda t:reader(t,cycle,network,True),tt))
+                data=np.stack([x[0] for x in result],axis=1)
+                regional=np.stack([x[1] for x in result],axis=1)
+                transferred+=sum(x[2] for x in result);del result
+                if data.shape!=(len(FIELDS),PER_DAY,NY,NX) or regional.shape!=(len(FIELDS),PER_DAY,RNY,RNX):
+                    raise ValueError('Bentuk frame salah')
+                hashes=[];size=0
                 for y in range(ROWS):
                     for x in range(COLS):
                         tile=data[:,:,60*y:60*y+CELLS,60*x:60*x+CELLS]
-                        digest,n=put(dest,tile.tobytes(),lambda h:tile_name(d,x,y,h))
-                        hashes.append(digest); size+=n
-                days.append(dict(first=day_times[0],hashes=hashes))
-                total+=size
-                del data
-                print(f'Hari {d+1}/{DAYS} | download+decode {fetched:.1f}s | tile {time.monotonic()-tick-fetched:.1f}s | {size/1e6:.2f} MB',flush=True)
-                if total>CAP: raise ValueError('Paket tile melebihi batas')
-        digest,_=put(dest,overview.tobytes(),lambda h:'world-'+h[:16]+'.bin')
-        meta=dict(version=2,source='NOAA GFS',bounds=BOUNDS,width=OX,height=OY,
-                  built=now,run=cycle,cycleEnd=times[-1]+STEP,first=times[0],count=COUNT,
-                  step=6,fields=list(FIELDS),missing=-32768,file='world-'+digest[:16]+'.bin',sha256=digest,
-                  resolution=.25,tileSize=TILE,tileCells=CELLS,days=days,overviewMethod='sample-exact-node')
-        (dest/'index.json').write_text(json.dumps(meta,separators=(',',':')),encoding='utf8')
-        inspect_package(dest)
-        shutil.move(str(dest),str(folder))
-        print(f'Total build global {time.monotonic()-started:.1f} detik',flush=True)
+                        digest,n=put(dest,tile.tobytes(),lambda h:tile_name(d,x,y,h));hashes.append(digest);size+=n
+                ov,n=put(dest,data[:,:,::4,::4].tobytes(),lambda h:overview_name(d,h));del data
+                day=dict(first=first,cycles=cycles,hashes=hashes,overview=ov)
+                print(f'Hari {d+1}/7: tiles+overview {(size+n)/1e6:.2f} MB',flush=True)
+            for j,t in enumerate(tt):
+                if t in regional_times:reg[t]=regional[:,j].copy()
+            days.append(day)
+            if first+D<=cycle:cache_write(history,first,day,dest,d,regional)
+        extras=[t for t in regional_times if t not in reg]
+        for t,(_,regional,n) in zip(extras,pool.map(lambda t:reader(t,cycle,network,False),extras)):
+            reg[t]=regional;transferred+=n
+    end=max(union)+STEP
+    meta=dict(version=3,source=om.SOURCE,method=om.METHOD,domains=om.DOMAINS_BY_FIELD,
+              bounds=BOUNDS,width=OX,height=OY,built=int(now),run=int(cycle),cycleEnd=end,
+              first=global_times[0],count=COUNT,step=3,fields=FIELDS,missing=-32768,
+              resolution=.25,tileSize=TILE,tileCells=CELLS,days=days,overviewMethod='sample-exact-node',
+              historyDaysReused=reused,transferBytes=transferred)
+    (dest/'index.json').write_text(json.dumps(meta,separators=(',',':')))
+    a=np.stack([reg[t] for t in regional_times],axis=1)
+    check_values(a)
+    qc={f:dict(masked=int((a[i]==-32768).sum())) for i,f in enumerate(FIELDS) if f in ('cape','shortwave_radiation')}
+    digest,n=put(site/'rolling-data',a.tobytes(),lambda h:'gfs-'+h[:16]+'.bin')
+    inspect_package(dest,reg)
+    print(f'Open-Meteo: transfer sumber {transferred/1e9:.3f} GB; hari historis digunakan ulang {reused}; regional {n/1e6:.2f} MB; durasi {time.monotonic()-started:.1f} detik',flush=True)
+    return dict(**om.REGIONAL_GRID,source=om.SOURCE,method=om.METHOD,domains=om.DOMAINS_BY_FIELD,
+                quality=qc,missing=-32768,file='gfs-'+digest[:16]+'.bin',sha256=digest,
+                run=cycle,cycleEnd=end,first=regional_times[0],step=3,count=len(regional_times),
+                fields=FIELDS,cycles=[om.cycle_for(t,cycle) for t in regional_times])
 
+def build_site(output,now,prior=None,history=None):
+    r.build(output,now,gfs_builder=lambda site,t:build_gfs(site,t,prior,history))
 
 if __name__=='__main__':
     p=argparse.ArgumentParser()
-    p.add_argument('--output',type=Path,default=ROOT/'_site/global-data')
+    p.add_argument('--output',type=Path,default=ROOT/'_site')
     p.add_argument('--verify',action='store_true')
-    p.add_argument('--now',type=int,help='Waktu UTC Unix yang sama untuk grid regional dan global')
+    p.add_argument('--now',type=int,default=int(time.time()))
+    p.add_argument('--prior',type=Path)
+    p.add_argument('--history',type=Path)
     args=p.parse_args()
-    if args.verify: inspect_package(args.output)
-    else: build(args.output,args.now)
+    if args.verify:
+        from .verify import verify
+        verify(args.output,require_gfs=True)
+    else:build_site(args.output,args.now,args.prior,args.history)

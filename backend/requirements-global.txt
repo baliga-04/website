@@ -1,2 +1,2 @@
-# Dipasang hanya di runner Actions. Server lokal tidak membutuhkan ecCodes.
-eccodes>=2.43,<3
+# Interpolasi koordinat Gaussian GFS013 dalam runner.
+scipy>=1.11,<2

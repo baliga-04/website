@@ -1,81 +1,96 @@
-"""Uji tanpa jaringan; satu paket lengkap sintetis, tidak diterbitkan."""
-import gzip
+"""Pengujian paket sintetis penuh, cache historis dan konsistensi kedua grid."""
 import json
-from pathlib import Path
 import tempfile
+from pathlib import Path
+from datetime import datetime,timezone
 import unittest
-from datetime import datetime, timezone
 import numpy as np
-from backend import global_grid as g
+from backend import global_grid as g, gfs_open as om, rolling as r
+from backend.verify import verify
 
 NOW=int(datetime(2026,12,19,17,45,tzinfo=timezone.utc).timestamp())
+CYCLE=NOW//21600*21600
+VALUES=[20,1,80,3,-4,65,1012,250,1500,80]
 
-def index(lead,wrong=False):
-    lines=[]
-    for i,(field,(var,level,_,_)) in enumerate(g.FIELDS.items()):
-        desc=f'{lead} hour fcst'
-        if field=='precipitation': desc=f'{lead-6 if not wrong else 0}-{lead} hour acc fcst'
-        if field=='shortwave_radiation': desc=f'{lead-6}-{lead} hour ave fcst'
-        lines.append(f'{i+1}:{i*100}:d=2026121900:{var}:{level}:{desc}:')
-    for i in range(3): lines.append(f'{i+9}:{(i+8)*100}:d=2026121900:OTHER:surface:anl:')
-    return ('\n'.join(lines)+'\n').encode()
+def make(shape):
+    return np.stack([om.quant(f,np.full(shape,v,dtype='f4'))[0] for f,v in zip(g.FIELDS,VALUES)])
 
 class GlobalTests(unittest.TestCase):
-    def test_window_and_plan(self):
-        times=g.window(NOW)
-        self.assertEqual(len(times),28)
-        self.assertEqual(times[-1]-times[0],27*g.STEP)
-        cycle=NOW//g.STEP*g.STEP-g.STEP
-        self.assertEqual(g.plan(cycle,cycle),(cycle-g.STEP,6))
-        self.assertEqual(g.plan(cycle+2*g.STEP,cycle),(cycle,12))
-        self.assertIn('pgrb2.0p25.f012',g.file_url(cycle,12))
-
-    def test_select_ranges(self):
-        r=g.ranges(index(12),12)
-        self.assertEqual(len(r),8)
-        self.assertEqual(r['precipitation'],(100,200))
-        with self.assertRaises(ValueError): g.ranges(index(12,True),12)
-
-    def test_cycle_fallback(self):
-        times=g.window(NOW); calls=[]
-        def get(url):
-            calls.append(url)
-            if len(calls)==1: raise OSError('not ready')
-            lead=int(url.split('.f')[-1].split('.')[0])
-            return index(lead)
-        c=g.choose_cycle(NOW,times,get)
-        self.assertEqual(c,(NOW-g.STEP)//g.STEP*g.STEP-g.STEP)
-
+    def test_window_and_cycle(self):
+        t=g.window(NOW)
+        self.assertEqual(len(t),56)
+        self.assertEqual(t[-1]-t[0],55*g.STEP)
+        self.assertEqual(om.cycle_for(CYCLE,CYCLE),CYCLE-21600)
+        self.assertEqual(om.cycle_for(CYCLE+10800,CYCLE),CYCLE)
+        self.assertEqual(om.cycle_for(CYCLE-10800,CYCLE),CYCLE-21600)
+        self.assertEqual(om.REGIONAL_GRID['width'],432)
+        self.assertEqual(om.REGIONAL_GRID['height'],217)
+        for domain in (om.D13,om.D25):
+            gy,gx,ry,rx=om.IDX[domain]
+            np.testing.assert_array_equal(gy[np.arange(9)*13+296],ry[np.arange(9)*25])
+            np.testing.assert_array_equal(gx[np.arange(18)*13+1080],rx[np.arange(18)*25])
+    def test_aggregation(self):
+        a=[np.array([[1.,2.]]) for _ in range(3)]
+        np.testing.assert_array_equal(om.aggregate('precipitation',a),[[3,6]])
+        np.testing.assert_array_equal(om.aggregate('shortwave_radiation',a),[[1,2]])
+        self.assertEqual(om.aggregate('shortwave_radiation',[np.array([[-8.]]),np.array([[60.]]),np.array([[60.]])])[0,0],-6)
+        with self.assertRaises(ValueError):om.aggregate('precipitation',[np.array([[-1.]])]*3)
+        with self.assertRaises(ValueError):om.aggregate('shortwave_radiation',[np.array([[1601.]])]*3)
     def test_encoding(self):
-        a=np.full((g.NY,g.NX),100.4)
-        self.assertEqual(g.encode('relative_humidity_2m',a).max(),1000)
-        with self.assertRaises(ValueError): g.encode('wind_u_component_10m',a*100)
-        with self.assertRaises(ValueError): g.encode('precipitation',np.ones((2,3)))
+        self.assertEqual(om.quant('relative_humidity_2m',np.full((2,2),100.4))[0].max(),1000)
+        self.assertEqual(om.quant('cape',np.full((2,2),1500))[0].max(),1500)
+        with self.assertRaises(ValueError):om.quant('precipitation',np.full((2,2),-1))
+        with self.assertRaises(ValueError):om.quant('cape',np.full((2,2),-8))
+    def test_package_cache_and_corruption(self):
+        world=make((g.NY,g.NX)); regional=make((g.RNY,g.RNX))
+        calls=[]
+        def reader(t,c,net,global_requested):
+            calls.append((t,global_requested))
+            # sample varies by time but shared by the two grids
+            w=world.copy() if global_requested else None;reg=regional.copy()
+            if w is not None:w[0]+=t//10800%8
+            reg[0]+=t//10800%8
+            return w,reg,100
+        def fake_other(key,now):
+            t=r.window(now,r.STEPS[key]);shape=(len(t),r.NY,r.NX)
+            a=[np.full(shape,1010 if f=='pressure_msl' else 1,dtype='f4') for f in r.model_fields(key)]
+            return CYCLE,t,a,now+8*r.DAY
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp=Path(tmp);prev=tmp/'prior'
+            site=tmp/'first'
+            r.build(site,NOW,fake_other,gfs_builder=lambda s,t:g.build_gfs(s,t,history=prev,reader=reader,cycle_selector=lambda n,u:CYCLE))
+            verify(site,require_gfs=True)
+            m=json.loads((site/'global-data/index.json').read_text())
+            self.assertEqual(m['count'],56)
+            self.assertEqual(m['historyDaysReused'],0)
+            self.assertEqual(sum(len(d['hashes']) for d in m['days']),2016)
+            self.assertEqual(len(list((site/'global-data/overview').glob('*.bin'))),7)
+            first_count=len(calls)
+            # Same calendar and new cycle: three complete historical days reused.
+            calls.clear(); site2=tmp/'second'
+            r.build(site2,NOW+3600,fake_other,gfs_builder=lambda s,t:g.build_gfs(s,t,prior=prev,reader=reader,cycle_selector=lambda n,u:CYCLE))
+            m2=json.loads((site2/'global-data/index.json').read_text())
+            self.assertEqual(m2['historyDaysReused'],3)
+            self.assertEqual(first_count-len(calls),24)
+            verify(site2,require_gfs=True)
+            # Date advances: cache uses epoch day, not ordinal index.
+            moved=tmp/'moved';moved.mkdir()
+            day=m['days'][1]
+            cached=g.cache_read(prev,day['first'],day['cycles'],moved,0)
+            self.assertIsNotNone(cached)
+            self.assertEqual(cached[0]['first'],m['first']+g.D)
+            self.assertTrue((moved/g.overview_name(0,day['overview'])).is_file())
+            bad=regional.copy();bad[0]+=100
+            with self.assertRaisesRegex(ValueError,'berimpit'):
+                g.verify_day(moved,0,day,{0:bad})
+            # Corrupt cache day: reject and fall back (not reuse corrupted data).
+            d0=prev/str(g.window(NOW)[0]);p=d0/g.overview_name(0,m['days'][0]['overview'])
+            p.write_bytes(p.read_bytes()+b'x')
+            dest=tmp/'test-cache';dest.mkdir()
+            self.assertIsNone(g.cache_read(prev,m['first'],m['days'][0]['cycles'],dest,0))
+            # Corrupt published tile: reject snapshot.
+            tile=site2/'global-data'/g.tile_name(0,0,0,m2['days'][0]['hashes'][0])
+            tile.write_bytes(tile.read_bytes()+b'x')
+            with self.assertRaises(ValueError):verify(site2,require_gfs=True)
 
-    def test_full_package_and_corruption(self):
-        vals=[20,1,80,3,-4,65,1012,250]
-        sample=np.stack([g.encode(f,np.full((g.NY,g.NX),v)) for f,v in zip(g.FIELDS,vals)])
-        # Bentuk variasi spasial dan seam: uji subset overview + overlap.
-        sample[0,:,:-1]+=np.arange(g.NX-1)[None,:]%101
-        sample[0,:,-1]=sample[0,:,0]
-        cycle=(NOW-g.STEP)//g.STEP*g.STEP
-        with tempfile.TemporaryDirectory() as d:
-            out=Path(d)/'global-data'
-            g.build(out,NOW,lambda t,c:sample,lambda n,t:cycle)
-            meta=g.inspect_package(out)
-            self.assertEqual(meta['count'],28)
-            self.assertEqual(meta['first'],g.window(NOW)[0])
-            p=out/meta['file']
-            self.assertEqual(len(gzip.decompress(p.read_bytes())),8*28*g.OY*g.OX*2)
-            self.assertEqual(sum(len(d['hashes']) for d in meta['days']),2016)
-            self.assertEqual(len(list((out/'tiles').rglob('*.bin'))),2016)
-            tile=out/g.tile_name(0,0,0,meta['days'][0]['hashes'][0])
-            old=tile.read_bytes()
-            tile.write_bytes(old+b'x')
-            with self.assertRaises(ValueError):g.inspect_package(out)
-            tile.write_bytes(old)
-            (out/'old.bin').touch()
-            with self.assertRaises(ValueError):g.inspect_package(out)
-            (out/'old.bin').unlink()
-            with p.open('ab') as f:f.write(b'x')
-            with self.assertRaises(ValueError):g.inspect_package(out)
+if __name__=='__main__':unittest.main()

@@ -72,7 +72,7 @@ function describe(row) {
   if (!row) return 'Data belum tersedia'
   return row.description || (row[5] == null ? 'Tanpa ikon' : weather(row[5]))
 }
-function sourceName() { return worldMode() ? (!rows[step]?'Grid belum tersedia':'Grid ' + (rows[step].resolution===.25?'0,25°':'1°')) : preferPoint ? 'API titik' : 'Grid peta' }
+function sourceName() { return worldMode() ? (!rows[step]?'Grid belum tersedia':'Grid ' + resolutionText(rows[step].resolution)) : preferPoint ? 'API titik' : model==='gfs'&&grid?.key==='gfs'?'Grid '+resolutionText(dataShape(grid).res):'Grid peta' }
 function selectedRow(t) {
   return preferPoint ? sample(model, t) : gridRow(selected, t, grid)
 }
