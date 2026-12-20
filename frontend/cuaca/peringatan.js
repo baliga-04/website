@@ -106,6 +106,7 @@ window.bmkgNowcast = (() => {
     return {issued, items:[...unique.values()]}
   }
   function inArea(a, p = selected) {
+    if(p.empty)return false
     return a.rings.some(ring => ringHit(p.lon, p.lat, ring) !== 0)
   }
   function activeData() {
@@ -238,7 +239,7 @@ window.bmkgNowcast = (() => {
     const loading = !checkedAt && busy
     const count = loading ? '…' : stale || (incomplete && !current.length) ? '?' :
       current.length + (missing.length ? '+' : '')
-    const status = loading ? 'Memuat data BMKG' : stale ? 'Status belum tersedia' :
+    const status = selected.empty ? 'Pilih lokasi untuk memeriksa peringatan setempat' : loading ? 'Memuat data BMKG' : stale ? 'Status belum tersedia' :
       hits.length ? hits.length + ' peringatan aktif mencakup titik ini' :
       incomplete ? 'Cakupan titik belum dapat dipastikan' :
       worldMode() && !zoneAt(selected.lat,selected.lon) ? 'BMKG hanya mencakup Indonesia, bukan peringatan setempat di luar negeri' :

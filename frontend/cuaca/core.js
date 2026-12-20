@@ -202,11 +202,10 @@ let indexData,
   layer = 0,
   step = 0,
   selected = {
-    name: 'Simawang',
-    path: 'Tanah Datar, Sumatera Barat',
-    lat: -0.578,
-    lon: 100.562,
-    code: '13.04.03.2001',
+    empty: true,
+    name: 'Belum ada lokasi',
+    path: 'Pilih titik di peta atau gunakan lokasi perangkat',
+    lat: null, lon: null, code: '',
     offset: 7,
   }
 let times = [],
@@ -338,6 +337,7 @@ function fromGrid(p, t, data = grid) {
     const fine=worldRegionalAt(p,t)||weatherTileAt(p,t)||worldOverviewAt(t)
     return fine?fromGrid(p,t,fine):null
   }
+  if(p.empty)return null
   const o = offset(t, data)
   if (o < 0) return null
   const {west,south,res,nx,ny}=dataShape(data), N=nx*ny

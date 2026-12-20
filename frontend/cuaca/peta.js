@@ -59,7 +59,7 @@ function showProbe(cx, cy) {
     pLon = toLon(cx)
   const res = interpAt(pLat, pLon)
   if (!res || !Number.isFinite(res.val)) return (probe.hidden = true)
-  const extra = res.dir != null ? ' · ' + dirText(res.dir) : ''
+  const extra = res.dir != null ? ' · dari ' + dirText(res.dir) + ' (' + Math.round(res.dir)%360 + '°) → ' + dirText(res.dir+180) : ''
   probe.innerHTML =
     '<strong>' +
     num(res.val) +
@@ -450,7 +450,9 @@ function flow(now) {
       (A[n] * (1 - a) + A[n + 1] * a) * (1 - b) + (A[n + nx] * (1 - a) + A[n + nx + 1] * a) * b
     const fine=worldMode()?worldFineVector({lon:toLon(p.x),lat:toLat(p.y)},times[step]):null
     air.moveTo(p.x, p.y)
-    p.x += (fine?fine[0]:at(wind[0])) * 0.038
+    // Longitude degrees are narrower at high latitude on the world map.
+    const east=worldMode()?Math.max(.01,Math.cos(toLat(p.y)*rad)):1
+    p.x += (fine?fine[0]:at(wind[0])) * 0.038 / east
     p.y -= (fine?fine[1]:at(wind[1])) * 0.038
     air.lineTo(p.x, p.y)
   }

@@ -66,7 +66,9 @@ function reveal() {
 }
 let preferPoint = false
 function refreshRows() {
-  rows = times.map(selectedRow)
+  rows = selected.empty ? times.map(()=>null) : times.map(selectedRow)
+  $('dock').classList.toggle('no-location',!!selected.empty)
+  $('extra').disabled=!!selected.empty
   table()
   show(step)
   const active = $('modal').open && $('tabs')?.querySelector('[aria-pressed=true]')?.dataset.tab
@@ -78,6 +80,10 @@ function show(s) {
     v = rows[step],
     c = v?.[5]
   const z = zone() + (!worldMode() && selected.uncertain ? ' ?' : !worldMode() && selected.manual ? ' •' : '')
+  if(selected.empty){
+    $('summary').innerHTML='<div><h2>Pilih lokasi</h2><p>Klik peta, cari wilayah, atau gunakan lokasi perangkat.</p></div><button class="action" id="use-device">Lokasi saya</button>'
+    $('use-device').onclick=()=>$('center').click()
+  }else{
   $('summary').innerHTML =
     '<div><h2>' + esc(selected.name) + '</h2><p>' + esc(selected.path) + '</p>' +
     '<div class="source-tools"><button id="source" title="Pilih sumber angka" aria-label="Pilih sumber angka, ' +
@@ -90,6 +96,7 @@ function show(s) {
     MODELS[model] + ' · ' + zone() + (!worldMode() && selected.uncertain ? ' sementara' : !worldMode() && selected.manual ? ' manual' : '') + '</small>'
   $('source').onclick = () => openDialog(sourcePanel)
   if ($('changeZone')) $('changeZone').onclick = () => openDialog(zonePanel)
+  }
   const now = Date.now()
   const state =
     Math.abs(t - now) <= (interval() * H) / 2 ? 'Estimasi kini' : t < now ? 'Riwayat model' : 'Prakiraan'

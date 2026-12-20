@@ -30,7 +30,7 @@ class TestSnapshot(unittest.TestCase):
             self.assertEqual(page.locator('#model option').all_text_contents(),['GFS','ECMWF IFS','ECMWF AIFS'])
             page.wait_for_function("grid?.key==='gfs' && grid.shape.res===.13 && lastMap")
             self.assertEqual(page.evaluate('times.length'),56)
-            self.assertIsNotNone(page.evaluate('rows[step]?.[0]'))
+            self.assertTrue(page.evaluate('selected.empty && !rows[step]'))
             page.click('#world-view')
             page.wait_for_function("grid?.key==='world' && lastMap")
             self.assertEqual(page.input_value('#model'),'gfs')

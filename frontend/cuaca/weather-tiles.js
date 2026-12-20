@@ -200,7 +200,7 @@ function regionalTransition(){
   const t=times[step],d=worldRegionalAt({lon,lat},t)
   if(!d||toLon(0)<W||toLon(w)>E||toLat(h)<S||toLat(0)>T)return null
   const inside=p=>p.lon>=W&&p.lon<=E&&p.lat>=S&&p.lat<=T
-  const p=inside(selected)?(selected.world?freePoint(selected.lat,selected.lon):selected):freePoint(lat,lon)
+  const p=selected.empty?selected:inside(selected)?(selected.world?freePoint(selected.lat,selected.lon):selected):freePoint(lat,lon)
   const start=Math.floor((Date.now()+p.offset*H)/D)*D-p.offset*H-3*D
   if(t<start||t>=start+7*D)return null // Pertahankan frame jika di luar periode lokal.
   return {view:{lon,lat,scale:k},data:d,catalog:autoRegionalCatalog,selection:p}

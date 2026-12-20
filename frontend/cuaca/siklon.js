@@ -53,15 +53,16 @@ window.cycloneLayer = (() => {
         st.status==='ok'?'Tidak ada sistem yang tercantum dalam domain regional saat buletin berlaku.':'Belum ada sistem yang dapat ditampilkan; kondisi tidak dapat dipastikan.')
   }
   function draw() {
-    const st=state(), visible=enabled&&following
-    toggle.setAttribute('aria-checked',String(visible))
-    toggle.classList.toggle('paused',enabled&&!following)
-    toggle.title=enabled&&!following?'Layer dijeda di luar waktu kini; klik untuk kembali ke kini':'Aktifkan/nonaktifkan area pantauan JTWC'
+    const st=state()
+    const systems=enabled?st.systems.filter(s=>s.analysis*1000===times[step]):[]
+    const paused=enabled&&!systems.length
+    toggle.setAttribute('aria-checked',String(enabled&&!paused))
+    toggle.classList.toggle('paused',paused)
+    toggle.title=paused?'Lihat waktu laporan JTWC':'Pantau tropis pada jam laporan JTWC'
     count.querySelector('b').textContent=st.status==='loading'?'…':st.status==='unavailable'?'?':st.systems.length+(st.status==='partial'?'+?':'')
     count.title=summary(st)
-    const status=summary(st)+(enabled&&!following?' Layer dijeda karena timeline bukan Kini.':'')
+    const status=summary(st)+(paused?' Tidak ada posisi JTWC pada jam peta ini.':'')
     if ($('cyclone-status').textContent!==status) $('cyclone-status').textContent=status
-    const systems=visible?st.systems:[]
     const next=JSON.stringify(systems.map(s=>[s,age(s)]))
     if (next!==key) {
       key=next
@@ -72,7 +73,7 @@ window.cycloneLayer = (() => {
         b.title=title(s)+' · acuan JTWC '+time(s.analysis)+' · belum diverifikasi dengan BMKG'
         b.setAttribute('aria-label',b.title)
         const i=document.createElement('i'); i.textContent='◎'; i.setAttribute('aria-hidden','true')
-        const n=document.createElement('span'); n.textContent='JTWC · '+age(s)+' jam lalu'
+        const n=document.createElement('span'); n.textContent='JTWC · '+utc(s.analysis).slice(5)
         b.append(i,n); b.onclick=()=>openDialog(()=>detail(s.id))
         box.append(b); return [s,b]
       })
@@ -85,11 +86,25 @@ window.cycloneLayer = (() => {
     }
   }
   function regional(s) {
+    const list=s?[s]:state().systems
+    const stamps=[...new Set(list.map(r=>r.analysis*1000))]
+    if(stamps.length!==1){
+      if(!$('modal').open)openDialog(panel)
+      return
+    }
+    const t=stamps[0]
+    if(t%(interval()*H)!==0 || !times.includes(t)){
+      if(!$('modal').open)openDialog(panel)
+      const target=$('cyclone-panel')
+      if(target && !$('tc-no-time'))target.insertAdjacentHTML('afterbegin','<p id="tc-no-time" class="cyclone-state partial">Model ini tidak memiliki jam yang persis sama. Posisi hanya tersedia di rincian laporan.</p>')
+      return
+    }
     $('modal').close()
-    enabled=true
-    if (!following) go(nearest(Date.now()),true)
-    // Use the selected model's world data even when the reference falls outside Indonesia.
     if(!worldMode())changeModel('world')
+    if(!times.includes(t)){toast('Jam laporan di luar periode global.');return}
+    enabled=true
+    go(times.indexOf(t),false)
+    toast('Peta mengikuti laporan JTWC '+utc(t/1000)+'. Klik Kini untuk kembali.')
     regionalZoomRequested=false
     z=s?6:clamp(Math.min(w/104,h/64)/mapBaseScale(),1,45)
     lat=s?s.lat:0;lon=s?s.lon:115
@@ -141,13 +156,15 @@ window.cycloneLayer = (() => {
     const st=state()
     $('dialog-body').innerHTML='<section id="cyclone-panel"><h2>Pantauan tropis</h2><p class="cyclone-sub">Posisi dari buletin JTWC · Berlaku untuk semua pilihan model</p>'+
       '<div class="cyclone-state '+st.status+'"><strong>'+esc(summary(st))+'</strong><small>Pengambilan data: '+time(data?.checked)+'</small></div>'+
-      '<button class="cyclone-region" type="button">Lihat peta regional (65–165° BT, 30° LS–30° LU)</button>'+
+      '<button class="cyclone-region" type="button">Peta pada jam laporan</button>'+
       '<div class="cyclone-list">'+st.systems.map((s,i)=>'<button class="cyclone-row" data-i="'+i+'"><i class="unknown">◎</i><span><strong>'+esc(title(s))+'</strong><small>'+location(s)+' · '+time(s.analysis)+'</small></span><b>Detail ›</b></button>').join('')+'</div>'+
       '<div class="cyclone-sources">'+['indian','pacific'].map(n=>{
         const b=st.basins.find(b=>b.basin===n)
         return '<div><strong>'+basinName(n)+'</strong><small>'+ (b&&b.status!=='unavailable'?source(b)+' · berlaku hingga '+time(b.expires)+(b.status==='partial'?' · tidak lengkap':''):'Tidak tersedia')+'</small>'+link(b)+'</div>'
       }).join('')+'</div>'+note+official+'<button class="cyclone-refresh" type="button">Periksa pembaruan</button></section>'
-    $('dialog-body').querySelector('.cyclone-region').onclick=()=>regional()
+    const all=$('dialog-body').querySelector('.cyclone-region')
+    all.hidden=new Set(st.systems.map(s=>s.analysis)).size!==1
+    all.onclick=()=>regional()
     $('dialog-body').querySelectorAll('.cyclone-row').forEach(b=>b.onclick=()=>detail(st.systems[+b.dataset.i].id))
     $('dialog-body').querySelector('.cyclone-refresh').onclick=()=>load(true)
   }
@@ -164,7 +181,7 @@ window.cycloneLayer = (() => {
       '<dl class="cyclone-detail">'+rows.map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
       '<h3>Lingkungan atmosfer dan laut</h3><p class="cyclone-note">'+esc(atmosphere(s))+'</p>'+
       '<h3>Model pada waktu acuan JTWC</h3><p class="cyclone-note">'+utc(s.analysis)+' · Grid global 0,25° pada koordinat laporan. Tekanan muka laut, angin 10 m, kelembapan 2 m dan tutupan awan. Nilai titik dapat berbeda dari ekstrem wilayah.</p><div id="tc-models">Memuat data model…</div>'+
-      '<button class="cyclone-region">Lihat area di peta</button> <p>'+link(s)+'</p>'+note+official+'</section>'
+      '<button class="cyclone-region">Lihat peta pada jam laporan</button> <p>'+link(s)+'</p>'+note+official+'</section>'
     compare(s,$('tc-models'))
     $('dialog-body').querySelector('.cyclone-back').onclick=panel
     $('dialog-body').querySelector('.cyclone-region').onclick=()=>regional(s)
@@ -202,11 +219,8 @@ window.cycloneLayer = (() => {
     finally { pending=false; loading=false; draw(); updateDialog() }
   }
   toggle.onclick=()=>{
-    if(enabled&&!following){ go(nearest(Date.now()),true) }
-    else { enabled=!enabled; if(enabled&&!following) go(nearest(Date.now()),true) }
-    if(enabled && !worldMode() && state().systems.some(s=>s.lon<W||s.lon>E||s.lat<S||s.lat>T) && !cycloneView) {
-      regional(); return
-    }
+    if(toggle.getAttribute('aria-checked')==='true')enabled=false
+    else {regional();return}
     draw(); paint()
   }
   count.onclick=()=>openDialog(panel)

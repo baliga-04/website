@@ -61,6 +61,7 @@ class TestNowcast(unittest.TestCase):
         self.page.route('**/*', route)
         self.page.goto(URL)
         self.page.wait_for_function("document.querySelector('#warnings b').innerText !== '…'")
+        self.page.evaluate("choose(freePoint(-.5,100.5),false)")
         self.page.click('#warnings')
         return self.page.inner_text('#warn-panel')
 

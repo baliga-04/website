@@ -13,7 +13,7 @@ def fixture(status='ok'):
     b=dict(status='ok',issued=NOW-3600,expires=NOW+3600,transport='JTWC',url='https://www.metoc.navy.mil/jtwc/products/abioweb.txt')
     a=dict(b,basin='indian')
     c=dict(b,basin='pacific')
-    s=dict(a,id='90S',name='Invest 90S',kind='invest',lat=-6,lon=113,analysis=NOW-3600,
+    s=dict(a,id='90S',name='Invest 90S',kind='invest',lat=-6,lon=113,analysis=NOW-7200,
            wind_min=20,wind_max=25,pressure=1005,potential='MEDIUM')
     t=dict(s,id='04S',name='UJI',kind='cyclone',lat=-20,lon=131,category='TROPICAL STORM',potential=None)
     if status=='partial': c=dict(basin='pacific',status='unavailable')
@@ -51,6 +51,9 @@ class TestUI(unittest.TestCase):
     def test_toggle_points_detail_timeline(self):
         p=self.page(fixture())
         self.assertEqual(p.locator('#cyclone-list b').inner_text(),'2')
+        self.assertTrue(p.evaluate('selected.empty && rows.every(v=>v===null)'))
+        self.assertNotIn('Simawang',p.inner_text('#summary'))
+        self.assertTrue(p.is_disabled('#extra'))
         self.assertEqual(p.locator('.cyclone-marker:visible').count(),0)
         p.click('#cyclone-layer')
         self.assertEqual(p.locator('.cyclone-marker:visible').count(),2)
@@ -66,12 +69,35 @@ class TestUI(unittest.TestCase):
         self.assertIn('belum diverifikasi dengan BMKG',p.inner_text('#cyclone-panel'))
         p.click('.cyclone-region')
         self.assertFalse(p.is_visible('#modal'))
+        self.assertEqual(p.evaluate('times[step]'),(NOW-7200)*1000)
+        p.click('#now')
+        self.assertEqual(p.locator('.cyclone-marker:visible').count(),0)
         p.evaluate('go(0)')
         self.assertEqual(p.locator('.cyclone-marker:visible').count(),0)
         p.click('#cyclone-layer')
         self.assertEqual(p.get_attribute('#cyclone-layer','aria-checked'),'true')
         p.click('#cyclone-layer')
         self.assertEqual(p.locator('.cyclone-marker:visible').count(),0)
+
+    def test_select_device_explicitly(self):
+        p=self.page(fixture())
+        p.context.grant_permissions(['geolocation'])
+        p.context.set_geolocation({'latitude':-5.35,'longitude':105.31})
+        self.assertTrue(p.evaluate('selected.empty'))
+        p.click('#use-device')
+        p.wait_for_function('selected.device===true')
+        self.assertAlmostEqual(p.evaluate('selected.lon'),105.31,places=4)
+        self.assertIn('Lokasi saya',p.inner_text('#summary'))
+        self.assertFalse(p.is_disabled('#extra'))
+
+    def test_off_hour(self):
+        d=fixture()
+        d['systems']=d['systems'][:1]
+        d['systems'][0]['analysis']=NOW-3600
+        p=self.page(d)
+        p.click('#cyclone-layer')
+        self.assertIn('persis sama',p.inner_text('#tc-no-time'))
+        self.assertFalse(p.locator('.cyclone-marker:visible').count())
 
     def test_stale_and_partial(self):
         d=fixture()

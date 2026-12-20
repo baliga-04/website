@@ -1567,3 +1567,11 @@ canvas {
 @media (max-width: 650px) and (min-height: 690px) {
   #message { bottom: 78px; }
 }
+
+#dock.no-location:not(.mini) #detail{display:block;height:auto;min-height:0}
+#dock.no-location #summary{display:flex;align-items:center;justify-content:center;gap:18px;padding:10px 15px;width:100%;height:auto}
+#dock.no-location #summary h2{font-size:16px}
+#dock.no-location #summary p{display:block;white-space:normal;font-size:12px;margin:2px 0}
+#dock.no-location #use-device{margin:0;flex-shrink:0}
+#dock.no-location #keys,#dock.no-location #table{display:none}
+#dock.no-location #extra{opacity:.45;cursor:default}
