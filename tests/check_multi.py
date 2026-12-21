@@ -9,6 +9,37 @@ from backend import adaptive
 class Quiet(SimpleHTTPRequestHandler):
     def log_message(self,*args):pass
 
+def check_ecmwf_edges(page, model, resolution):
+    """Keep the national grid over Melawi and use the same forecast on every margin."""
+    page.set_viewport_size({'width':1280,'height':589})
+    page.evaluate("layer=0;pickPoint(xpos(111.427),ypos(-1.098));refreshRows()")
+    page.wait_for_function("z===1 && h===map.clientHeight && toLon(0)<82 && toLon(w)>153")
+    page.wait_for_function("""[82,153].every(x=>interpAt(-4,x)?.resolution===.25
+        && weatherTileAt({lon:x,lat:-4},times[step])?.paintSheet)""")
+    assert page.evaluate("""([key,res])=>{
+        const t=times[step], owner=grid.backdrop
+        if(model!==key||owner.meta.model!==key||owner.meta.run!==grid.meta.run||
+           owner.meta.built!==grid.meta.built||interpAt(-1.098,111.427)?.resolution!==res)return false
+        return [82,153].every(x=>{
+            const pt={lon:x,lat:-4}, v=worldFineVector(pt,t), row=interpAt(pt.lat,x)
+            const px=xpos(x),py=ypos(pt.lat)
+            showProbe(px,py)
+            // A working probe alone does not detect a clipped canvas.
+            const rgb=surface.getImageData(px*surface.canvas.width/w,py*surface.canvas.height/h,1,1).data
+            return !probe.hidden && probe.textContent.includes('0,25°') &&
+                v?.every(Number.isFinite) && Math.abs(Math.hypot(...v)*.36-row.val)<1e-6 &&
+                !(rgb[0]===25&&rgb[1]===55&&rgb[2]===72)
+        })
+    }""",[model,resolution]),model+' wind, probe or canvas clipped'
+    page.set_viewport_size({'width':390,'height':844})
+    page.evaluate('layer=1;go(nearest(times[step]+24*H));refreshRows()')
+    page.wait_for_function("""w===390 && toLat(0)>20 && toLat(h)<-23 &&
+        [20,-23].every(y=>interpAt(y,115)?.resolution===.25 && Number.isFinite(interpAt(y,115).val))""")
+    assert page.evaluate('visibleWeather().every(s=>s.meta.model===model && s.meta.step===interval())')
+    page.set_viewport_size({'width':1280,'height':800})
+    page.evaluate('layer=0;go(nearest(Date.now()));refreshRows()')
+    print('PASS',model,'Melawi, east/west wind and next-day north/south rain',flush=True)
+
 site=Path('_site')
 catalog=json.loads((site/'rolling-data/index.json').read_text())
 handler=functools.partial(Quiet,directory=str(site))
@@ -82,6 +113,8 @@ with sync_playwright() as pw:
           'SHA-256',grid.values))).map(v=>v.toString(16).padStart(2,'0')).join('')""")
         assert digest==hashlib.sha256(raw).hexdigest(),m+' Python/browser mismatch'
         del raw,packed
+        if m in ('ifs','aifs'):
+            check_ecmwf_edges(p,m,res)
         p.click('#world-view')
         globe=f"worldMode()&&grid?.meta.model==='{m}'&&lastMap"
         p.wait_for_function(globe)

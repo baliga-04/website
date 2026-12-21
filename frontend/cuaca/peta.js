@@ -25,7 +25,7 @@ let lon = 118,
   anim = !lessMotion.matches
 function mapBounds() {
   if(worldMode())return [-180,-90,180,90]
-  if(extendedGfs())return grid.meta.fine.bounds
+  if(regionalCoverage()&&grid.meta.fine)return grid.meta.fine.bounds
   return cycloneView ? [65,-30,165,30] : [W,S,E,T]
 }
 const xpos = (x) => (x - lon) * k + w / 2,
@@ -66,7 +66,7 @@ function showProbe(cx, cy) {
   if (window.satellite?.active || !lastMap || !w || !h) return (probe.hidden = true)
   const pLat = toLat(cy),
     pLon = toLon(cx)
-  if (!worldMode() && !extendedGfs() && !regionalPoint(pLat, pLon)) return (probe.hidden = true)
+  if (!worldMode() && !regionalCoverage() && !regionalPoint(pLat, pLon)) return (probe.hidden = true)
   const res = interpAt(pLat, pLon)
   if (!res || !Number.isFinite(res.val)) return (probe.hidden = true)
   const extra = res.dir != null ? ' · dari ' + dirText(res.dir) + ' (' + Math.round(res.dir)%360 + '°) → ' + dirText(res.dir+180) : ''
@@ -91,8 +91,9 @@ const regionalPoint = (y, x) => y >= S && y <= T && x >= W && x <= E
 function pickPoint(cx, cy) {
   const pLat = toLat(cy),
     pLon = toLon(cx)
-  if(extendedGfs()&&!regionalPoint(pLat,pLon)) {
+  if(regionalCoverage()&&!regionalPoint(pLat,pLon)) {
     if(Math.abs(pLon)>180)return
+    if(grid.backdrop&&!edgeLayerAvailable())return toast(layers[layer][0]+' hanya tersedia pada grid Indonesia.')
     // Titik di luar zona Indonesia menggunakan kalender global.
     const scale=Math.max(k,REGIONAL_ZOOM*Math.min(w/360,h/180))
     changeModel('world',{view:{lon:pLon,lat:pLat,scale}})
@@ -184,7 +185,7 @@ function field() {
 }
 function weatherTileSheet(d,t) {
   if(!tilePalette)return null
-  const key=layer+'|'+t
+  const key=layer+'|'+t+'|'+tilePalette.breaks.join(',')
   if(d.paintKey===key)return d.paintSheet
   const {fieldName,breaks,rgb}=tilePalette
   const {nx,ny}=dataShape(d), o=offset(t,d), N=nx*ny, stride=N*d.meta.count
@@ -258,7 +259,7 @@ const contextNames = [
 const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
 let mapControls = []
 function drawContext(c) {
-  const [west,south,east,north]=extendedGfs()?grid.meta.fine.bounds:[W,S,E,T]
+  const [west,south,east,north]=regionalCoverage()&&grid.meta.fine?grid.meta.fine.bounds:[W,S,E,T]
   const l = xpos(west), r = xpos(east), t = ypos(north), b = ypos(south)
   if (l <= 0 && r >= w && t <= 0 && b >= h) return
   const occupied = [...mapControls, [l, t, r, b]]
@@ -302,7 +303,9 @@ function drawContext(c) {
   c.font = '600 11px "IBM Plex Sans", sans-serif'
   const margins = [[0,0,l,h],[r,0,w,h],[0,0,w,t],[0,b,w,h]]
   margins.sort((a,b) => (b[2]-b[0])*(b[3]-b[1]) - (a[2]-a[0])*(a[3]-a[1]))
-  for (const text of ['Di luar cakupan model', 'Tanpa data']) {
+  const reason=regionalCoverage() ? (grid.backdrop&&!edgeLayerAvailable()?'Lapisan hanya tersedia di Indonesia':
+    grid.backdropFailed?'Data tepi belum tersedia':'Memuat data…') : 'Di luar cakupan model'
+  for (const text of [reason, 'Tanpa data']) {
     if (margins.some(([x,y,right,bottom]) => right-x>70 && bottom-y>30 &&
         [.5,.7,.3,.84,.16].some(f => label((x+right)/2, y+(bottom-y)*f, text, '#def0f5')))) break
   }
@@ -346,14 +349,15 @@ function terrain() {
   if (!k) return
   if (window.satellite?.active) return window.satellite.draw(surface)
   const c = surface
-  const backdrop=lastMap&&extendedGfs()&&!insideIndonesiaGrid()&&regionalBackdrop(times[step])
-  const [west,south,east,north] = backdrop?[-180,-MERC_LIMIT,180,MERC_LIMIT]:mapBounds()
+  const margins=lastMap&&regionalCoverage()&&!insideIndonesiaGrid()&&edgeLayerAvailable()
+  const backdrop=margins&&regionalBackdrop(times[step])
+  const [west,south,east,north] = margins?[-180,-MERC_LIMIT,180,MERC_LIMIT]:mapBounds()
   c.fillStyle = '#193748'
   c.fillRect(0, 0, w, h)
   if (!worldMode()&&!backdrop) drawContext(c)
   c.save()
   c.beginPath()
-  if(worldMode()||extendedGfs()) c.rect(xpos(west),ypos(north),k*(east-west),ypos(south)-ypos(north))
+  if(worldMode()||regionalCoverage()) c.rect(xpos(west),ypos(north),k*(east-west),ypos(south)-ypos(north))
   else c.rect(xpos(W), ypos(T), k * (E - W), ypos(S) - ypos(T))
   c.clip()
   if (lastMap && worldMode()) {
@@ -369,7 +373,12 @@ function terrain() {
       c.drawImage(fine,.5,.5,g.nx-1,g.ny-1,xpos(g.west),ypos(g.north),k*(g.east-g.west),ypos(g.south)-ypos(g.north))
     }
   } else if (lastMap) {
-    if(backdrop)drawMercatorGrid(c,weatherTileSheet(backdrop,times[step]),WORLD)
+    const overview=backdrop&&weatherTileSheet(backdrop,times[step])
+    if(overview)drawMercatorGrid(c,overview,WORLD)
+    if(margins)for(const spec of visibleWeather()){
+      const tile=cachedWeather(spec), image=tile&&weatherTileSheet(tile,times[step])
+      if(image)drawMercatorGrid(c,image,tile.shape)
+    }
     c.save()
     c.beginPath()
     c.rect(xpos(W),ypos(T),k*(E-W),ypos(S)-ypos(T))
@@ -760,7 +769,7 @@ function flow(now) {
   const blend = previous && forecastBlend.animation?.effect.getComputedTiming().progress
   air.save()
   air.beginPath()
-  const extended=extendedGfs()
+  const extended=regionalCoverage()&&edgeLayerAvailable()
   const [west,south,eastBound,north]=global||extended?[-180,-90,180,90]:[W,S,E,T]
   air.rect(xpos(west),ypos(north),k*(eastBound-west),ypos(south)-ypos(north))
   air.clip()
@@ -872,7 +881,7 @@ function panMap(dx,dy) {
   lon+=dx/k
   lat=inv(merc(lat)+dy/k)
   // Lanjutkan geser melewati batas proyeksi nasional tanpa mengunci tepi grid.
-  if(model==='gfs'&&grid?.meta.fine&&!window.satellite?.active&&!insideIndonesiaGrid()) {
+  if(regionalCoverage()&&!insideIndonesiaGrid()) {
     changeModel('world',{view:{lon,lat,scale:k},keepPoint:true})
     return
   }

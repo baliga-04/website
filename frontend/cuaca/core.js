@@ -366,17 +366,14 @@ function gridValue(name, raw) {
 }
 function fromGrid(p, t, data = grid) {
   if(p.empty)return null
-  if(data===grid && data?.meta.fine) {
-    const tile=fineTileAt(p,t)
-    if(tile)return fromGrid(p,t,tile)
-    if(data.key==='gfs' && !regionalPoint(p.lat,p.lon)) {
-      const backdrop=regionalBackdrop(t)
-      return backdrop?fromGrid(p,t,backdrop):null
+  if(data===grid && data && (multi||data.meta.fine||data.key==='world'&&data.meta.version===3)) {
+    const detail=detailAt(p,t)
+    if(detail)return fromGrid(p,t,detail)
+    if(data.key==='world'){
+      const overview=worldOverviewAt(t)
+      return overview?fromGrid(p,t,overview):null
     }
-  }
-  if (data?.key==='world' && data===grid && data.meta.version===3) {
-    const fine=(!data.meta.fine && worldRegionalAt(p,t))||weatherTileAt(p,t)||worldOverviewAt(t)
-    return fine?fromGrid(p,t,fine):null
+    if(!regionalPoint(p.lat,p.lon))return null
   }
   const o = offset(t, data)
   if (o < 0) return null

@@ -319,9 +319,9 @@ function show(s) {
   field()
   window.explore?.drawTrend()
   paint()
-  const resolution=worldMode()?weatherResolutionLabel():fineLabel(resolutionText(dataShape(grid).res))
+  const resolution=worldMode()?weatherResolutionLabel():regionalResolutionLabel()
   $('model').title=worldMode()?MODELS.world+' · grid otomatis: '+resolution:
-    model==='gfs'?'GFS · '+(lastMap?'grid '+resolution:'grid regional dimuat'):'Model peta '+MODELS[model]
+    MODELS[model]+' · '+(lastMap?'grid '+resolution:'grid regional dimuat')
   const meta = grid?.meta
   const extended = meta && t >= meta.cycleEnd * 1000
   const stale = meta && now - meta.run * 1000 > 24 * H
@@ -329,7 +329,7 @@ function show(s) {
     state +
     ' · ' +
     (lastMap
-      ? (stale ? 'Siklus lama · ' : extended ? 'Lintas siklus · ' : '') + MODELS[model] + ' · ' + (worldMode()?resolution+' · ':(multi||model==='gfs')?resolution+' Indonesia · ':'') + interval() + ' jam'
+      ? (stale ? 'Siklus lama · ' : extended ? 'Lintas siklus · ' : '') + MODELS[model] + ' · ' + (worldMode()||multi||model==='gfs'?resolution+' · ':'') + interval() + ' jam'
       : worldMode() ? MODELS.world+' · global · grid belum tersedia' : 'Peta dasar saja')
   $('credits').textContent = worldMode() ? (lastMap ? MODELS.world+' via Open-Meteo · ' : '') + 'Natural Earth' : (lastMap ? MODELS[model] + ' via Open-Meteo · ' : '') + '© Mapzen'
   const frameRun = gridCycle(meta, t)
