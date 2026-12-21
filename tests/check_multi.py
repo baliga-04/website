@@ -54,6 +54,21 @@ with sync_playwright() as pw:
     assert hashlib.sha256(fine).hexdigest()==digest, 'GFS 0.13 Python/browser mismatch'
     assert len(fine_requests)<120, 'Unnecessary full-day GFS download'
     p.click('#national')
+    # Full-width ID view with the forecast panel open. Both margins are
+    # outside the original 90..146 grid and inside the Indo-Pacific tiles.
+    p.set_viewport_size({'width':1280,'height':579})
+    p.evaluate("layer=1;pickPoint(xpos(106.754),ypos(-4.924));refreshRows()")
+    p.wait_for_function("model==='gfs' && z===1 && h===map.clientHeight && toLon(0)<82 && toLon(w)>153")
+    p.wait_for_function("""[82,153].every(x=>interpAt(-4,x)?.resolution===.13
+        && Number.isFinite(interpAt(-4,x).val)
+        && worldFineVector({lon:x,lat:-4},times[step])?.every(Number.isFinite))""")
+    assert p.evaluate("""[82,153].every(x=>{
+        showProbe(xpos(x),ypos(-4))
+        return !probe.hidden && probe.textContent.includes('0,13°')
+    })""")
+    print('PASS GFS ID, rain and wind across both margins',flush=True)
+    p.set_viewport_size({'width':1280,'height':800})
+    p.evaluate('layer=0;refreshRows()')
     for m,res in [('gfs',.13),('ifs',.1),('aifs',.25)]:
         print('Testing',m,flush=True)
         if m!='gfs':p.select_option('#model',m)

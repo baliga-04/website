@@ -307,9 +307,9 @@ function validWorldMeta(c) {
       hash(d.overview) && Array.isArray(d.cycles) && d.cycles.length===8 && d.cycles.every((v,j)=>v===plannedCycle(d.first+j*10800,c.run)) &&
       Array.isArray(d.hashes) && d.hashes.length===288 && d.hashes.every(hash))
 }
-async function worldCatalog() {
+async function worldCatalog(m=worldModel) {
   if(multi){
-    const m=worldModel,base='global-data/'+m+'/'
+    const base='global-data/'+m+'/'
     const info=await getJSON(base+'index.json')
     if(!checkMulti(m,info,info.built,true))throw Error('Katalog global rusak')
     return {info,base}
@@ -369,6 +369,10 @@ function fromGrid(p, t, data = grid) {
   if(data===grid && data?.meta.fine) {
     const tile=fineTileAt(p,t)
     if(tile)return fromGrid(p,t,tile)
+    if(data.key==='gfs' && !regionalPoint(p.lat,p.lon)) {
+      const backdrop=regionalBackdrop(t)
+      return backdrop?fromGrid(p,t,backdrop):null
+    }
   }
   if (data?.key==='world' && data===grid && data.meta.version===3) {
     const fine=(!data.meta.fine && worldRegionalAt(p,t))||weatherTileAt(p,t)||worldOverviewAt(t)
@@ -515,7 +519,7 @@ async function loadMap(update = false) {
       const {info,base}=await worldCatalog()
       if(id!==gridRev)return
       const same=grid?.key==='world'&&grid.meta.built===info.built&&grid.meta.run===info.run&&grid.base===base
-      const next=same?grid:{key:'world',meta:info,base,overviews:new Map(),overviewPending:new Map(),overviewFailed:new Map()}
+      const next=same?grid:worldOwner(info,base)
       await loadWorldDay(next,times[step])
       if(id!==gridRev)return
       grid=next

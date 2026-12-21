@@ -23,7 +23,11 @@ let lon = 118,
   wind = null,
   cycloneView = false,
   anim = !lessMotion.matches
-const mapBounds = () => worldMode()?[-180,-90,180,90]:cycloneView ? [65, -30, 165, 30] : [W,S,E,T]
+function mapBounds() {
+  if(worldMode())return [-180,-90,180,90]
+  if(extendedGfs())return grid.meta.fine.bounds
+  return cycloneView ? [65,-30,165,30] : [W,S,E,T]
+}
 const xpos = (x) => (x - lon) * k + w / 2,
   ypos = (y) => (merc(lat) - merc(y)) * k + h / 2
 const toLon = (x) => lon + (x - w / 2) / k,
@@ -62,7 +66,7 @@ function showProbe(cx, cy) {
   if (window.satellite?.active || !lastMap || !w || !h) return (probe.hidden = true)
   const pLat = toLat(cy),
     pLon = toLon(cx)
-  if (!worldMode() && !regionalPoint(pLat, pLon)) return (probe.hidden = true)
+  if (!worldMode() && !extendedGfs() && !regionalPoint(pLat, pLon)) return (probe.hidden = true)
   const res = interpAt(pLat, pLon)
   if (!res || !Number.isFinite(res.val)) return (probe.hidden = true)
   const extra = res.dir != null ? ' · dari ' + dirText(res.dir) + ' (' + Math.round(res.dir)%360 + '°) → ' + dirText(res.dir+180) : ''
@@ -87,6 +91,12 @@ const regionalPoint = (y, x) => y >= S && y <= T && x >= W && x <= E
 function pickPoint(cx, cy) {
   const pLat = toLat(cy),
     pLon = toLon(cx)
+  if(extendedGfs()&&!regionalPoint(pLat,pLon)) {
+    if(Math.abs(pLon)>180)return
+    // Titik di luar zona Indonesia menggunakan kalender global.
+    const scale=Math.max(k,REGIONAL_ZOOM*Math.min(w/360,h/180))
+    changeModel('world',{view:{lon:pLon,lat:pLat,scale}})
+  }
   if(worldMode()){
     if(Math.abs(pLat)>90 || Math.abs(pLon)>180)return
     const p=worldPoint(pLat,pLon), warn=window.bmkgNowcast?.atPoint(p)
@@ -248,7 +258,8 @@ const contextNames = [
 const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
 let mapControls = []
 function drawContext(c) {
-  const l = xpos(W), r = xpos(E), t = ypos(T), b = ypos(S)
+  const [west,south,east,north]=extendedGfs()?grid.meta.fine.bounds:[W,S,E,T]
+  const l = xpos(west), r = xpos(east), t = ypos(north), b = ypos(south)
   if (l <= 0 && r >= w && t <= 0 && b >= h) return
   const occupied = [...mapControls, [l, t, r, b]]
   c.save()
@@ -335,13 +346,14 @@ function terrain() {
   if (!k) return
   if (window.satellite?.active) return window.satellite.draw(surface)
   const c = surface
-  const [west,south,east,north] = mapBounds()
+  const backdrop=lastMap&&extendedGfs()&&!insideIndonesiaGrid()&&regionalBackdrop(times[step])
+  const [west,south,east,north] = backdrop?[-180,-MERC_LIMIT,180,MERC_LIMIT]:mapBounds()
   c.fillStyle = '#193748'
   c.fillRect(0, 0, w, h)
-  if (!worldMode()) drawContext(c)
+  if (!worldMode()&&!backdrop) drawContext(c)
   c.save()
   c.beginPath()
-  if(worldMode()) c.rect(xpos(-180),ypos(90),k*360,ypos(-90)-ypos(90))
+  if(worldMode()||extendedGfs()) c.rect(xpos(west),ypos(north),k*(east-west),ypos(south)-ypos(north))
   else c.rect(xpos(W), ypos(T), k * (E - W), ypos(S) - ypos(T))
   c.clip()
   if (lastMap && worldMode()) {
@@ -357,8 +369,13 @@ function terrain() {
       c.drawImage(fine,.5,.5,g.nx-1,g.ny-1,xpos(g.west),ypos(g.north),k*(g.east-g.west),ypos(g.south)-ypos(g.north))
     }
   } else if (lastMap) {
-    // Resampling Mercator per pita; potong pita terakhir agar grid .13 tetap tepat.
+    if(backdrop)drawMercatorGrid(c,weatherTileSheet(backdrop,times[step]),WORLD)
+    c.save()
+    c.beginPath()
+    c.rect(xpos(W),ypos(T),k*(E-W),ypos(S)-ypos(T))
+    c.clip()
     drawMercatorGrid(c,sheet,dataShape(grid))
+    c.restore()
   }
   if(lastMap && grid.meta.fine)drawFineTiles(c)
   c.restore()
@@ -743,15 +760,17 @@ function flow(now) {
   const blend = previous && forecastBlend.animation?.effect.getComputedTiming().progress
   air.save()
   air.beginPath()
-  air.rect(xpos(g.west), ypos(global ? 90 : T), k*(global ? 360 : E-W),
-    global ? k*180 : ypos(S)-ypos(T))
+  const extended=extendedGfs()
+  const [west,south,eastBound,north]=global||extended?[-180,-90,180,90]:[W,S,E,T]
+  air.rect(xpos(west),ypos(north),k*(eastBound-west),ypos(south)-ypos(north))
   air.clip()
   air.beginPath()
   for (const p of dots) {
     if (--p.age < 0 || p.x < 0 || p.x >= w || p.y < 0 || p.y >= h) resetDot(p)
     const dx = toLon(p.x), dy = inv(centerY - (p.y - h/2)/k)
+    const fine = global || extended ? worldFineVector({lon:dx,lat:dy},times[step]) : null
     const x = (dx-g.west)/g.res, y = (dy-g.south)/g.res
-    if (x < 0 || y < 0 || x >= nx - 1 || y >= ny - 1) continue
+    if (!fine && (x < 0 || y < 0 || x >= nx - 1 || y >= ny - 1)) continue
     const a = x % 1,
       b = y % 1,
       n = Math.floor(y) * nx + Math.floor(x)
@@ -759,7 +778,6 @@ function flow(now) {
       if (A[n] === -32768 || A[n+1] === -32768 || A[n+nx] === -32768 || A[n+nx+1] === -32768) return NaN
       return (A[n] * (1 - a) + A[n + 1] * a) * (1 - b) + (A[n + nx] * (1 - a) + A[n + nx + 1] * a) * b
     }
-    const fine = global || grid?.meta.fine ? worldFineVector({lon:dx,lat:dy},times[step]) : null
     let u = fine ? fine[0] : at(wind[0]), v = fine ? fine[1] : at(wind[1])
     if (!fine && blend != null && previous[0].length === wind[0].length) {
       const a = at(previous[0]), b = at(previous[1])

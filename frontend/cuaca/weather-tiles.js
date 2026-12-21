@@ -27,6 +27,9 @@ function validFineCatalog(meta,global) {
 function fineEnabled(){
   return !!grid?.meta.fine && (worldMode() ? z>=REGIONAL_ZOOM : model==='gfs') && !window.satellite?.active
 }
+function extendedGfs(){
+  return model==='gfs' && grid?.key==='gfs' && !!grid.meta.fine && !window.satellite?.active
+}
 function fineCoords(f,p) {
   const [west,south,east,north]=f.bounds
   if(!Number.isFinite(p.lon)||!Number.isFinite(p.lat)||p.lon<west||p.lon>east||p.lat<south||p.lat>north)return null
@@ -68,7 +71,7 @@ function visibleFine(t=times[step]) {
   if(!fineEnabled()||!w||!h||!k)return []
   const f=grid.meta.fine,day=fineDay(f,t)
   if(day<0)return []
-  const [west,south,east,north]=worldMode()?f.bounds:[W,S,E,T]
+  const [west,south,east,north]=f.bounds
   const l=Math.max(toLon(0),west),r=Math.min(toLon(w),east)
   const b=Math.max(toLat(h),south),u=Math.min(toLat(0),north)
   if(l>r||b>u)return []
@@ -83,7 +86,8 @@ function fineLabel(base) {
   const loaded=specs.filter(s=>weatherCache.has(s.id)).length
   if(!loaded)return base
   const [west,south,east,north]=grid.meta.fine.bounds
-  const mixed=worldMode()&&(toLon(0)<west||toLon(w)>east||toLat(h)<south||toLat(0)>north)
+  const mixed=toLon(0)<west||toLon(w)>east||toLat(h)<south||toLat(0)>north
+  if(mixed && extendedGfs() && loaded===specs.length)base=regionalBackdrop(times[step])?'1°':'tepi belum termuat'
   return loaded===specs.length&&!mixed?'0,13°':'0,13° / '+base
 }
 function tileCoords(p) {
@@ -136,12 +140,13 @@ function refreshWeatherSoon(){
 }
 function scheduleWeatherTiles() {
   const on=!!(fineWeather()||fineEnabled())
+  if(extendedGfs()&&!insideIndonesiaGrid())requestBackdrop(grid,times[step])
   scheduleRegionalGrid()
   const regional=!!regionalZoom()
   if(regional!==lastRegionalZoom){lastRegionalZoom=regional;refreshWeatherSoon()}
   const key=grid?.meta.fine?fineCatalogKey(grid.meta):
     grid?.key==='world'?grid.base+'|'+grid.meta.built+'|'+grid.meta.run:''
-  if(key!==weatherCatalogKey){
+  if(grid && key!==weatherCatalogKey){
     weatherCatalogKey=key
     weatherCache.clear();weatherFailed.clear()
     for(const active of weatherActive.values())active.abort()
@@ -243,7 +248,9 @@ async function fetchWeatherTile(s,ctl){
 }
 // Pakai interpolasi vektor yang sama untuk partikel, probe, panel dan warna.
 function worldFineVector(p,t){
-  const d=fineTileAt(p,t)||(!grid?.meta.fine&&worldRegionalAt(p,t))||weatherTileAt(p,t);if(!d)return null
+  const d=fineTileAt(p,t)||(!grid?.meta.fine&&worldRegionalAt(p,t))||weatherTileAt(p,t)||
+    (extendedGfs()&&!regionalPoint(p.lat,p.lon)&&regionalBackdrop(t))
+  if(!d)return null
   const {west,south,res,nx,ny}=dataShape(d)
   const gx=(p.lon-west)/res,gy=(p.lat-south)/res
   const x=Math.min(nx-2,Math.max(0,Math.floor(gx))),y=Math.min(ny-2,Math.max(0,Math.floor(gy))),a=gx-x,b=gy-y
@@ -260,6 +267,35 @@ function dayIndex(owner,t){
 }
 function worldOverviewAt(t,owner=grid){
   return owner?.key==='world'?owner.overviews?.get(dayIndex(owner,t))||null:null
+}
+function worldOwner(meta,base){
+  return {key:'world',meta,base,overviews:new Map(),overviewPending:new Map(),overviewFailed:new Map()}
+}
+// Pratinjau global mengisi sisi layar di luar grid rinci dan saat tile dimuat.
+// Pertahankan hanya hari aktif di mode ID, dengan siklus yang sama.
+function regionalBackdrop(t){
+  return grid?.backdrop ? worldOverviewAt(t,grid.backdrop) : null
+}
+async function requestBackdrop(owner,t){
+  if(owner.backdropPending||regionalBackdrop(t)||Date.now()-(owner.backdropFailed??-Infinity)<30000)return
+  owner.backdropPending=true
+  try{
+    if(!owner.backdrop){
+      const {info,base}=await worldCatalog('gfs')
+      if(info.built!==owner.meta.built||info.run!==owner.meta.run)throw Error('Siklus GFS berbeda')
+      owner.backdrop=worldOwner(info,base)
+    }
+    if(grid!==owner)return
+    const d=await loadWorldDay(owner.backdrop,t)
+    if(!d)throw Error('Hari GFS di luar cakupan')
+    for(const [i,day] of owner.backdrop.overviews)if(day!==d)owner.backdrop.overviews.delete(i)
+    if(grid===owner)refreshWeatherSoon()
+  }catch(e){
+    owner.backdropFailed=Date.now()
+    console.warn('Pratinjau GFS',e.message)
+  }finally{
+    owner.backdropPending=false
+  }
 }
 async function loadWorldDay(owner,t){
   const i=dayIndex(owner,t)
@@ -335,6 +371,11 @@ function scheduleRegionalGrid(){
     const key=worldModel,{info,base}=await catalog(),m=info.models[key]
     if(info.built!==owner.meta.built||m.run!==owner.meta.run||(!multi&&(m.cycleEnd!==owner.meta.cycleEnd||!fineMeta(m))))throw Error('Snapshot regional berbeda')
     const d=await fetchGrid(key,m,base)
+    if(d.meta.fine&&grid===owner){
+      const current=worldOverviewAt(times[step],owner)
+      d.backdrop=worldOwner(owner.meta,owner.base)
+      if(current)d.backdrop.overviews.set(dayIndex(owner,times[step]),current)
+    }
     if(grid===owner&&autoRegionalOwner===owner){autoRegional=d;autoRegionalCatalog={info,base};refreshWeatherSoon();queueRegionalSwitch()}
   })()
   autoRegionalTask=job
