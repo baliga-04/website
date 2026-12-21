@@ -7,6 +7,29 @@ from . import gfs_open as g, ecmwf_spatial as e, adaptive as codec, rolling as r
 
 SITE=Path('_site')
 MODE='zstd-adaptive'
+MAX_SITE_BYTES=800_000_000
+FINE_CELLS=64
+
+def fine_catalog():
+    return dict(bounds=g.FINE_BOUNDS,west=round(float(g.FINE_LON[0]),2),
+                south=round(float(g.FINE_LAT[0]),2),nx=len(g.FINE_LON),ny=len(g.FINE_LAT),
+                res=g.REGIONAL_STEP,cells=FINE_CELLS,days=[])
+
+def save_fine_day(folder, index, batch, data, pool):
+    """One shared node on each seam. The final row and column may be shorter."""
+    if data.shape!=(len(g.F),len(batch),len(g.FINE_LAT),len(g.FINE_LON)):
+        raise ValueError('GFS fine geometry')
+    def tile(origin):
+        y,x=origin
+        name=f'fine/{index}/{y//FINE_CELLS:02}-{x//FINE_CELLS:02}-@.bin'
+        return save(folder,name,data[:,:,y:y+FINE_CELLS+1,x:x+FINE_CELLS+1])
+    origins=itertools.product(range(0,data.shape[2]-1,FINE_CELLS),
+                              range(0,data.shape[3]-1,FINE_CELLS))
+    return dict(first=batch[0],count=len(batch),hashes=list(pool.map(tile,origins)))
+
+def indonesia_preview(frame):
+    # Satu dari empat simpul per sumbu. Salin agar seluruh bidang dapat dilepas.
+    return frame[:,g.Y0:g.Y0+217:4,g.X0:g.X0+433:4].copy()
 
 def save(root, name, a):
     blob=codec.encode(a,MODE)
@@ -46,12 +69,14 @@ def build(m, now, pool, network):
             regional=e.field_plan(high)[0]
     world=meta(m,now,ref,fields,times,.25)
     world.update(version=3,days=[])
+    if m=='gfs':
+        world['fine']=fine_catalog()
     region=[]
     for i,(_,group) in enumerate(itertools.groupby(times,lambda t:t//86400)):
         batch=list(group)
         def read(t):
             if m=='gfs':
-                a,b,_=g.frame(t,ref,network,True)
+                a,b,_=g.frame(t,ref,network,True,expanded=True)
             else:
                 a=e.frame(src,ref,t,False,fields)[0]
                 b=None
@@ -59,7 +84,13 @@ def build(m, now, pool, network):
                     b=e.frame(high,ref,t,True,regional)[0] if m=='ifs' else a[:,296:409,1080:1305].copy()
             return a,b
         frames=list(pool.map(read,batch))
-        region.extend(b for t,(_,b) in zip(batch,frames) if t in local)
+        if m=='gfs':
+            fine=np.stack([b for _,b in frames],axis=1)
+            world['fine']['days'].append(save_fine_day(folder,i,batch,fine,pool))
+            del fine
+            region.extend(indonesia_preview(b) for t,(_,b) in zip(batch,frames) if t in local)
+        else:
+            region.extend(b for t,(_,b) in zip(batch,frames) if t in local)
         a=np.stack([v[0] for v in frames],axis=1)
         del frames
         if a.shape!=(len(fields),len(batch),721,1441) or not np.array_equal(a[...,0],a[...,-1]):
@@ -73,8 +104,10 @@ def build(m, now, pool, network):
         del a
         print(m,e.iso(batch[0]),len(batch),'frames verified',flush=True)
     (folder/'index.json').write_text(json.dumps(world))
-    res,shape={'gfs':(.13,(217,432)),'ifs':(.10,(281,561)),'aifs':(.25,(113,225))}[m]
+    res,shape={'gfs':(.52,(55,109)),'ifs':(.10,(281,561)),'aifs':(.25,(113,225))}[m]
     reg=meta(m,now,ref,regional if m=='ifs' else fields,local,res)
+    if m=='gfs':
+        reg['fine']=world['fine']
     arr=np.stack(region,axis=1)
     if arr.shape!=(len(reg['fields']),len(local),*shape):raise ValueError('Regional geometry')
     digest=save(SITE/'rolling-data',m+'-@.bin',arr)
@@ -90,10 +123,10 @@ def main():
         models={m:build(m,now,pool,net) for m in r.STEPS}
     (SITE/'rolling-data/index.json').write_text(json.dumps(dict(version=5,built=now,models=models)))
     size=sum(p.stat().st_size for p in SITE.rglob('*') if p.is_file())
-    print('Site MB',size/1e6)
+    print(f'::notice::Ukuran situs {size/1e6:.2f} MB, batas {MAX_SITE_BYTES/1e6:.0f} MB')
     if 'GITHUB_STEP_SUMMARY' in os.environ:
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
-            print(f'### GFS + IFS + AIFS\n\nUkuran situs {size/1e6:.2f} MB / 700 MB',file=f)
-    if size>700_000_000:raise ValueError('Site exceeds 700 MB')
+            print(f'### GFS + IFS + AIFS\n\nUkuran situs {size/1e6:.2f} MB / {MAX_SITE_BYTES/1e6:.0f} MB',file=f)
+    if size>MAX_SITE_BYTES:raise ValueError('Ukuran situs melebihi batas')
 
 if __name__=='__main__':main()

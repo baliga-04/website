@@ -319,8 +319,9 @@ function show(s) {
   field()
   window.explore?.drawTrend()
   paint()
-  $('model').title=worldMode()?MODELS.world+' · grid otomatis: '+weatherResolutionLabel():
-    model==='gfs'?'GFS · '+(lastMap?'grid '+resolutionText(dataShape(grid).res):'grid regional dimuat'):'Model peta '+MODELS[model]
+  const resolution=worldMode()?weatherResolutionLabel():fineLabel(resolutionText(dataShape(grid).res))
+  $('model').title=worldMode()?MODELS.world+' · grid otomatis: '+resolution:
+    model==='gfs'?'GFS · '+(lastMap?'grid '+resolution:'grid regional dimuat'):'Model peta '+MODELS[model]
   const meta = grid?.meta
   const extended = meta && t >= meta.cycleEnd * 1000
   const stale = meta && now - meta.run * 1000 > 24 * H
@@ -328,7 +329,7 @@ function show(s) {
     state +
     ' · ' +
     (lastMap
-      ? (stale ? 'Siklus lama · ' : extended ? 'Lintas siklus · ' : '') + MODELS[model] + ' · ' + (worldMode()?weatherResolutionLabel()+' · ':(multi||model==='gfs')?resolutionText(dataShape(grid).res)+' Indonesia · ':'') + interval() + ' jam'
+      ? (stale ? 'Siklus lama · ' : extended ? 'Lintas siklus · ' : '') + MODELS[model] + ' · ' + (worldMode()?resolution+' · ':(multi||model==='gfs')?resolution+' Indonesia · ':'') + interval() + ' jam'
       : worldMode() ? MODELS.world+' · global · grid belum tersedia' : 'Peta dasar saja')
   $('credits').textContent = worldMode() ? (lastMap ? MODELS.world+' via Open-Meteo · ' : '') + 'Natural Earth' : (lastMap ? MODELS[model] + ' via Open-Meteo · ' : '') + '© Mapzen'
   const frameRun = gridCycle(meta, t)
@@ -395,7 +396,7 @@ const rainHelp = () =>
 function sourcePanel() {
   const body = $('dialog-body')
   if(worldMode()){
-    body.innerHTML='<h2>'+MODELS.world+' global</h2><p>Open-Meteo · '+interval()+' jam · '+zone()+'. Pratinjau 1°, tile 0,25° saat diperbesar. Grid Indonesia mengikuti model. Pilih ID untuk data desa.</p><button class="action" id="loadAllWorldDays">Muat semua hari</button>' + rainHelp()
+    body.innerHTML='<h2>'+MODELS.world+' global</h2><p>Open-Meteo · '+interval()+' jam · '+zone()+'. Pratinjau 1°, tile 0,25° saat diperbesar. '+(grid?.meta.fine?'GFS 0,13° tersedia di 60°–158° BT dan 45° LS–30° LU. Tekanan muka laut, CAPE dan CIN berasal dari grid 0,25°.':'Grid Indonesia mengikuti model.')+' Pilih ID untuk data desa.</p><button class="action" id="loadAllWorldDays">Muat semua hari</button>' + rainHelp()
     $('loadAllWorldDays').onclick=()=>{ $('modal').close();for(const t of utcDaySamples())requestWorldDay(t) }
     return
   }
@@ -526,7 +527,7 @@ async function compareModels(result, id, p, t) {
       const status = !(k in data) ? 'Memuat…' : failed.includes(k) ? 'Gagal dimuat' :
         (k === 'aifs' && !common) ? 'Di luar jadwal' : !row ? 'Belum tersedia' :
         preferPoint ? 'API titik' : row.mixedCycles || t >= meta.cycleEnd * 1000 ? 'Lintas siklus' :
-        meta.resolution ? resolutionText(meta.resolution) : 'Grid peta'
+        meta.resolution ? resolutionText(row.resolution??meta.resolution) : 'Grid peta'
       return [MODELS[k], num(row?.[0]), amountText(row?.[1]), row ? describe(row,6) : '–',
         num(row?.[2]), panelWind(row?.[3]), status, ...(preferPoint ? [] : [cycle])]
     })
@@ -557,7 +558,7 @@ async function compareModels(result, id, p, t) {
   for (const k of keys) {
     if (k === 'aifs' && !common) data[k] = null
     else if (preferPoint) data[k] = compareAt(k, t, time => sample(k, time))
-    else if (k === model && grid) data[k] = compareAt(k, t, time => gridRow(p, time, grid))
+    else if (k === model && grid && !grid.meta.fine) data[k] = compareAt(k, t, time => gridRow(p, time, grid))
   }
   render()
   // Urutkan unduhan untuk membatasi memori pada ponsel.
@@ -696,7 +697,7 @@ function changeModel(next,transition=null) {
     regionalSelection=selected;regionalPrefer=preferPoint;regionalPinned=pinned
     preferPoint=false
     cycloneView=false;z=1;lon=0;lat=0
-    pinned=false
+    pinned=!!transition?.keepPoint && pinned
     loadWorldOutlines()
   }else if(wasWorld){
     if(transition?.data){

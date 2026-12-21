@@ -5,6 +5,87 @@ const weatherCache=new Map(), weatherActive=new Map(), weatherFailed=new Map()
 let lastRegionalZoom=false
 let weatherWanted=new Map(), weatherCatalogKey='', weatherTimer, weatherRefreshTimer, weatherWasFine=false, weatherLastLabel=''
 function fineWeather() { return worldMode() && z>=WEATHER_ZOOM && grid?.key==='world' && grid.meta.version===3 }
+// Bounds menentukan area publik. Simpul terluar diperlukan untuk interpolasi di tepi.
+function validFineCatalog(meta,global) {
+  const f=meta.fine
+  if(String(f.bounds)!=='60,-45,158,30'||f.west!==59.97||f.south!==-45.12||
+     f.res!==.13||f.nx!==756||f.ny!==579||f.cells!==64||!Array.isArray(f.days)||
+     f.days.length<7||f.days.length>9||String(meta.fields)!==String(WORLD_FIELDS))return false
+  const n=Math.ceil((f.nx-1)/f.cells)*Math.ceil((f.ny-1)/f.cells)
+  let t=f.days[0]?.first
+  if(!Number.isSafeInteger(t)||t%10800!==0||t>meta.first||meta.first-t>=86400)return false
+  if(global && (t!==meta.first||f.days.length!==meta.days?.length))return false
+  for(const [i,d] of f.days.entries()) {
+    if(!d||d.first!==t||!Number.isInteger(d.count)||d.count<1||d.count>8||
+       Math.floor(t/86400)!==Math.floor(f.days[0].first/86400)+i||t%86400+d.count*10800>86400||
+       !Array.isArray(d.hashes)||d.hashes.length!==n||!d.hashes.every(v=>/^[a-f0-9]{64}$/.test(v)))return false
+    if(global && (meta.days[i]?.first!==t||meta.days[i].count!==d.count))return false
+    t+=d.count*10800
+  }
+  return t>=meta.cycleEnd && t-meta.cycleEnd<86400
+}
+function fineEnabled(){
+  return !!grid?.meta.fine && (worldMode() ? z>=REGIONAL_ZOOM : model==='gfs') && !window.satellite?.active
+}
+function fineCoords(f,p) {
+  const [west,south,east,north]=f.bounds
+  if(!Number.isFinite(p.lon)||!Number.isFinite(p.lat)||p.lon<west||p.lon>east||p.lat<south||p.lat>north)return null
+  const span=f.cells*f.res
+  return {x:Math.floor((p.lon-f.west)/span),y:Math.floor((p.lat-f.south)/span)}
+}
+function fineDay(f,t) {
+  const index=Math.floor(t/D)-Math.floor(f.days[0].first/86400)
+  const d=f.days[index]
+  return d&&t>=d.first*1000&&t<(d.first+d.count*10800)*1000?index:-1
+}
+// Pergerakan partikel membaca ribuan titik pada frame yang sama.
+const fineSpecs=new WeakMap()
+const fineCatalogKey=meta=>'gfs|'+meta.built+'|'+meta.run
+function fineSpec(meta,day,x,y){
+  const f=meta.fine,d=f.days[day]
+  const index=y*Math.ceil((f.nx-1)/f.cells)+x
+  let specs=fineSpecs.get(d)
+  if(!specs){specs=[];fineSpecs.set(d,specs)}
+  if(specs[index])return specs[index]
+  const hash=d.hashes[index]
+  const url='global-data/gfs/fine/'+day+'/'+String(y).padStart(2,'0')+'-'+String(x).padStart(2,'0')+'-'+hash.slice(0,16)+'.bin'
+  const i=x*f.cells,j=y*f.cells
+  const nx=Math.min(f.cells+1,f.nx-i),ny=Math.min(f.cells+1,f.ny-j)
+  const shape={west:f.west+i*f.res,south:f.south+j*f.res,res:f.res,nx,ny,
+    east:f.west+(i+nx-1)*f.res,north:f.south+(j+ny-1)*f.res}
+  return specs[index]={id:'fine|'+hash+'|'+x+'|'+y+'|'+d.first,url,hash,x,y,shape,day,meta,first:d.first,count:d.count,catalog:fineCatalogKey(meta)}
+}
+function finePointSpec(meta,p,t) {
+  const f=meta.fine,xy=fineCoords(f,p)
+  if(!xy)return null
+  const day=fineDay(f,t)
+  return day<0?null:fineSpec(meta,day,xy.x,xy.y)
+}
+function fineTileAt(p,t) {
+  return fineEnabled()?cachedWeather(finePointSpec(grid.meta,p,t)):null
+}
+function visibleFine(t=times[step]) {
+  if(!fineEnabled()||!w||!h||!k)return []
+  const f=grid.meta.fine,day=fineDay(f,t)
+  if(day<0)return []
+  const [west,south,east,north]=worldMode()?f.bounds:[W,S,E,T]
+  const l=Math.max(toLon(0),west),r=Math.min(toLon(w),east)
+  const b=Math.max(toLat(h),south),u=Math.min(toLat(0),north)
+  if(l>r||b>u)return []
+  const start=fineCoords(f,{lon:l,lat:b}),end=fineCoords(f,{lon:r,lat:u})
+  const specs=[]
+  for(let y=start.y;y<=end.y;y++)for(let x=start.x;x<=end.x;x++)specs.push(fineSpec(grid.meta,day,x,y))
+  return specs
+}
+function fineLabel(base) {
+  const specs=visibleFine()
+  if(!specs.length)return base
+  const loaded=specs.filter(s=>weatherCache.has(s.id)).length
+  if(!loaded)return base
+  const [west,south,east,north]=grid.meta.fine.bounds
+  const mixed=worldMode()&&(toLon(0)<west||toLon(w)>east||toLat(h)<south||toLat(0)>north)
+  return loaded===specs.length&&!mixed?'0,13°':'0,13° / '+base
+}
 function tileCoords(p) {
   if(!Number.isFinite(p.lon)||!Number.isFinite(p.lat)||Math.abs(p.lon)>180||Math.abs(p.lat)>90)return null
   return {x:Math.min(23,Math.floor((p.lon+180)/15)),y:Math.min(11,Math.floor((p.lat+90)/15))}
@@ -46,18 +127,20 @@ function weatherResolutionLabel() {
   const specs=visibleWeather()
   const n=specs.filter(s=>weatherCache.has(s.id)).length
   const base=n===0?'1° (tile belum siap)':n===specs.length?'0,25°':'0,25° / 1°'
+  if(grid.meta.fine)return fineLabel(base)
   return worldRegionalAt({lon,lat},times[step])?resolutionText(dataShape(autoRegional).res)+' Indonesia · '+base:base
 }
 function refreshWeatherSoon(){
   if(weatherRefreshTimer)return
-  weatherRefreshTimer=setTimeout(()=>{weatherRefreshTimer=null;if(worldMode())refreshRows()},100)
+  weatherRefreshTimer=setTimeout(()=>{weatherRefreshTimer=null;if(worldMode()||fineEnabled())refreshRows()},100)
 }
 function scheduleWeatherTiles() {
-  const on=!!fineWeather()
+  const on=!!(fineWeather()||fineEnabled())
   scheduleRegionalGrid()
   const regional=!!regionalZoom()
   if(regional!==lastRegionalZoom){lastRegionalZoom=regional;refreshWeatherSoon()}
-  const key=grid?.key==='world'?grid.base+'|'+grid.meta.built+'|'+grid.meta.run:''
+  const key=grid?.meta.fine?fineCatalogKey(grid.meta):
+    grid?.key==='world'?grid.base+'|'+grid.meta.built+'|'+grid.meta.run:''
   if(key!==weatherCatalogKey){
     weatherCatalogKey=key
     weatherCache.clear();weatherFailed.clear()
@@ -71,20 +154,35 @@ function scheduleWeatherTiles() {
     for(const active of weatherActive.values())active.abort()
     return
   }
-  const label=weatherResolutionLabel()
+  const label=worldMode()?weatherResolutionLabel():fineLabel('0,52°')
   if(label!==weatherLastLabel){weatherLastLabel=label;refreshWeatherSoon()}
   // Hitung kebutuhan pada setiap paint; batasi request sesudah drag/slider berhenti.
   clearTimeout(weatherTimer)
   weatherTimer=setTimeout(()=>{
-    if(!fineWeather())return
+    if(!fineWeather()&&!fineEnabled())return
     const wanted=new Map()
-    // Tile saat ini ditaruh dulu: pane ringkasan mengikuti tile yang benar.
-    const current=weatherSpec(selected,times[step])
-    if(current)wanted.set(current.id,current)
-    for(const s of visibleWeather())wanted.set(s.id,s)
+    const point=t=>(fineEnabled()&&finePointSpec(grid.meta,selected,t))||weatherSpec(selected,t)
+    if(pinned){
+      const current=point(times[step])
+      if(current)wanted.set(current.id,current)
+    }
+    const fine=visibleFine()
+    const distance=s=>Math.abs(s.shape.west+s.shape.east-2*lon)+Math.abs(s.shape.south+s.shape.north-2*lat)
+    fine.sort((a,b)=>distance(a)-distance(b))
+    for(const s of fine)wanted.set(s.id,s)
+    for(const s of visibleWeather()){
+      // Jangan unduh dua resolusi bila seluruh bagian yang terlihat sudah dicakup GFS rinci.
+      if(fineEnabled()){
+        const [west,south,east,north]=grid.meta.fine.bounds
+        const left=-180+s.x*15,bottom=-90+s.y*15
+        if(Math.max(left,toLon(0))>=west&&Math.min(left+15,toLon(w))<=east&&
+           Math.max(bottom,toLat(h))>=south&&Math.min(bottom+15,toLat(0))<=north)continue
+      }
+      wanted.set(s.id,s)
+    }
     // Deret satu titik (7 hari) untuk tabel dan meteogram, bukan seluruh viewport untuk semua waktu.
-    for(const t of utcDaySamples()){
-      const s=weatherSpec(selected,t); if(s)wanted.set(s.id,s)
+    if(pinned)for(const t of utcDaySamples()){
+      const s=point(t); if(s)wanted.set(s.id,s)
     }
     weatherWanted=wanted
     for(const [id,a] of weatherActive)if(!wanted.has(id))a.abort()
@@ -104,16 +202,22 @@ function trimWeatherCache(){
   for(const [id,since] of weatherFailed)if(Date.now()-since>30000)weatherFailed.delete(id)
 }
 function weatherPump(){
-  if(!fineWeather()||document.hidden)return
+  if((!fineWeather()&&!fineEnabled())||document.hidden)return
   for(const [id,s] of weatherWanted){
     if(weatherActive.size>=WEATHER_WORKERS)break
     if(weatherCache.has(id)||weatherActive.has(id)||weatherFailed.has(id))continue
     const ctl=new AbortController();weatherActive.set(id,ctl)
     fetchWeatherTile(s,ctl).then(data=>{
-      if(ctl.signal.aborted||s.catalog!==weatherCatalogKey||!fineWeather())return
+      if(ctl.signal.aborted||s.catalog!==weatherCatalogKey||!(s.shape?fineEnabled():fineWeather()))return
       weatherCache.set(id,data);trimWeatherCache();refreshWeatherSoon()
     }).catch(e=>{
-      if((!ctl.signal.aborted||ctl.timedOut)&&s.catalog===weatherCatalogKey){weatherFailed.set(id,Date.now());console.warn('Tile cuaca',s.x,s.y,e.message)}
+      if((!ctl.signal.aborted||ctl.timedOut)&&s.catalog===weatherCatalogKey){
+        weatherFailed.set(id,Date.now())
+        console.warn('Tile cuaca',s.x,s.y,e.message)
+        setTimeout(()=>{
+          if(weatherFailed.delete(id)&&weatherWanted.has(id))weatherPump()
+        },30000)
+      }
     }).finally(()=>{weatherActive.delete(id);weatherPump()})
   }
 }
@@ -123,22 +227,23 @@ async function fetchWeatherTile(s,ctl){
     const r=await fetch(s.url,{signal:ctl.signal,cache:'force-cache'})
     if(!r.ok)throw Error('HTTP '+r.status)
     const blob=await r.arrayBuffer()
-    const fields=s.meta.fields,count=s.meta.days[s.day].count||8
-    const size=fields.length*count*61*61*2
+    const fields=s.meta.fields,count=s.count??(s.meta.days[s.day].count||8)
+    const shape=s.shape||{west:-180+s.x*15,south:-90+s.y*15,res:.25,nx:61,ny:61}
+    const size=fields.length*count*shape.ny*shape.nx*2
     if(blob.byteLength>size+1024)throw Error('Tile terlalu besar')
     if(crypto.subtle){
       const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',blob)),v=>v.toString(16).padStart(2,'0')).join('')
       if(hash!==s.hash)throw Error('Hash tile tidak cocok')
     }
-    const raw=s.meta.codec?await unpackWeather(blob,[fields.length,count,61,61]):await new Response(new Blob([blob]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+    const raw=s.meta.codec?await unpackWeather(blob,[fields.length,count,shape.ny,shape.nx]):await new Response(new Blob([blob]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
     if(raw.byteLength!==size)throw Error('Panjang tile tidak cocok')
     return {key:'worldTile',meta:{fields,count,step:s.meta.step,first:s.first},
-      shape:{west:-180+s.x*15,south:-90+s.y*15,res:.25,nx:61,ny:61},values:new Int16Array(raw)}
+      shape,values:new Int16Array(raw)}
   }finally{clearTimeout(timer)}
 }
 // Pakai interpolasi vektor yang sama untuk partikel, probe, panel dan warna.
 function worldFineVector(p,t){
-  const d=worldRegionalAt(p,t)||weatherTileAt(p,t);if(!d)return null
+  const d=fineTileAt(p,t)||(!grid?.meta.fine&&worldRegionalAt(p,t))||weatherTileAt(p,t);if(!d)return null
   const {west,south,res,nx,ny}=dataShape(d)
   const gx=(p.lon-west)/res,gy=(p.lat-south)/res
   const x=Math.min(nx-2,Math.max(0,Math.floor(gx))),y=Math.min(ny-2,Math.max(0,Math.floor(gy))),a=gx-x,b=gy-y
@@ -188,6 +293,9 @@ let regionalZoomRequested=false,regionalSwitchQueued=false
 function regionalZoom(){
   return worldMode()&&z>=REGIONAL_ZOOM&&lon>=W&&lon<=E&&lat>=S&&lat<=T
 }
+function insideIndonesiaGrid(){
+  return toLon(0)>=W&&toLon(w)<=E&&toLat(h)>=S&&toLat(0)<=T
+}
 function worldRegionalAt(p,t){
   if(!regionalZoom()||autoRegionalOwner!==grid||!autoRegional||offset(t,autoRegional)<0)return null
   const g=dataShape(autoRegional)
@@ -198,7 +306,7 @@ function worldRegionalAt(p,t){
 function regionalTransition(){
   if(!regionalZoomRequested||!regionalZoom()||!autoRegionalCatalog||!k||!w||!h||$('modal').open)return null
   const t=times[step],d=worldRegionalAt({lon,lat},t)
-  if(!d||toLon(0)<W||toLon(w)>E||toLat(h)<S||toLat(0)>T)return null
+  if(!d||!insideIndonesiaGrid())return null
   const inside=p=>p.lon>=W&&p.lon<=E&&p.lat>=S&&p.lat<=T
   const p=selected.empty?selected:inside(selected)?(selected.world?freePoint(selected.lat,selected.lon):selected):freePoint(lat,lon)
   const delta=regionalOffset(p)*H
@@ -219,6 +327,7 @@ function scheduleRegionalGrid(){
   const owner=grid
   if(!worldMode()){autoRegionalOwner=null;autoRegional=null;autoRegionalTask=null;autoRegionalCatalog=null;regionalZoomRequested=false;return}
   if(!regionalZoom()||owner?.meta.version!==3||owner?.key!=='world')return
+  if(owner.meta.fine&&(!regionalZoomRequested||!insideIndonesiaGrid()))return
   if(autoRegionalOwner!==owner){autoRegionalOwner=owner;autoRegional=null;autoRegionalTask=null;autoRegionalCatalog=null;autoRegionalFailed=0}
   if(autoRegional){queueRegionalSwitch();return}
   if(autoRegionalTask||Date.now()-autoRegionalFailed<30000)return

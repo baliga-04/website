@@ -117,11 +117,26 @@ function selectedRow(t) {
 const seriesCache = new Map()
 async function seriesFor(m, p, info, base) {
   const meta = info.models[m]
-  const key = [meta.file, p.lat, p.lon].join('/')
+  const key = [meta.built,meta.file, p.lat, p.lon].join('/')
   if (seriesCache.has(key)) return seriesCache.get(key)
   const pending = (async () => {
-    const g = await fetchGrid(m, meta, base)
     const data = new Map()
+    if(meta.fine) {
+      for(const day of meta.fine.days) {
+        const spec=finePointSpec(meta,p,day.first*1000)
+        if(!spec)throw Error('Titik di luar grid GFS')
+        const tile=cachedWeather(spec)||await fetchWeatherTile(spec,new AbortController())
+        for(let i=0;i<day.count;i++){
+          const t=day.first*1000+i*meta.step*H
+          if(t<meta.first*1000||t>=meta.cycleEnd*1000)continue
+          const row=gridRow(p,t,tile)
+          if(row)row.cycle=meta.cycles[(t-meta.first*1000)/(meta.step*H)]
+          data.set(t,row)
+        }
+      }
+      return data
+    }
+    const g = await fetchGrid(m, meta, base)
     for (let i = 0; i < meta.count; i++) {
       const t = meta.first * 1000 + i * meta.step * H
       data.set(t, gridRow(p, t, g))
@@ -139,6 +154,7 @@ function compareAt(m, t, read) {
   const end = read(t)
   if (!end) return null
   const row = end.slice()
+  if (end.resolution) row.resolution = end.resolution
   if (end.isGrid) row.isGrid = true
   if (end.thunder) row.thunder = end.thunder
   if (interval(m) === 3) {

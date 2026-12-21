@@ -24,18 +24,40 @@ GLAT=LAT25;GLON=np.r_[LON25,180]
 REGIONAL_STEP=.13
 RLAT=SOUTH+np.arange(math.ceil((NORTH-SOUTH)/REGIONAL_STEP)+1)*REGIONAL_STEP
 RLON=WEST+np.arange(math.ceil((EAST-WEST)/REGIONAL_STEP)+1)*REGIONAL_STEP
+# Tambahkan simpul di sekeliling grid lama agar angka Indonesia tetap identik.
+FINE_BOUNDS=(60,-45,158,30)
+X0=math.ceil((WEST-FINE_BOUNDS[0])/REGIONAL_STEP)
+Y0=math.ceil((SOUTH-FINE_BOUNDS[1])/REGIONAL_STEP)
+FINE_LON=WEST+np.arange(-X0,math.ceil((FINE_BOUNDS[2]-WEST)/REGIONAL_STEP)+1)*REGIONAL_STEP
+FINE_LAT=SOUTH+np.arange(-Y0,math.ceil((FINE_BOUNDS[3]-SOUTH)/REGIONAL_STEP)+1)*REGIONAL_STEP
 def nearest(centers,target):
  i=np.searchsorted(centers,target).clip(1,len(centers)-1);return np.where(np.abs(centers[i]-target)<np.abs(centers[i-1]-target),i,i-1)
 def lonidx(lons,target):
  return np.rint((target+180)*len(lons)/360).astype(int)%len(lons)
 IDX={}
+FINE_IDX={}
 for domain,lat,lon in [(D13,LAT13,LON13),(D25,LAT25,LON25)]:
  IDX[domain]=(nearest(lat,GLAT),lonidx(lon,GLON),nearest(lat,RLAT),lonidx(lon,RLON))
+ FINE_IDX[domain]=(*IDX[domain][:2],nearest(lat,FINE_LAT),lonidx(lon,FINE_LON))
+
+def common_nodes(axis, origin):
+ # Koordinat dalam perseratus derajat menghindari galat modulo desimal.
+ ticks=np.rint((axis-origin)*100).astype(int)
+ fine=np.flatnonzero(ticks%25==0)
+ return ticks[fine]//25,fine
+
+def shared_indices(lats,lons):
+ gy,fy=common_nodes(lats,-90)
+ gx,fx=common_nodes(lons,-180)
+ return np.ix_(gy,gx),np.ix_(fy,fx),len(gy)*len(gx)
+
+SHARED=shared_indices(RLAT,RLON)
+FINE_SHARED=shared_indices(FINE_LAT,FINE_LON)
 def iso(t):return datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
 def url(domain,cycle,valid):
  c=datetime.fromtimestamp(cycle,timezone.utc);v=datetime.fromtimestamp(valid,timezone.utc)
  return ROOT+f'data_spatial/{domain}/{c:%Y/%m/%d/%H00Z}/{v:%Y-%m-%dT%H%M}.om'
-def read_file(domain,cycle,valid,fields,global_requested=True):
+def read_file(domain,cycle,valid,fields,global_requested=True,expanded=False):
  t=time.monotonic();bytes_=0;gets=0;heads=0
  def hook(r,*args,**kwargs):
   nonlocal bytes_,gets,heads
@@ -43,7 +65,7 @@ def read_file(domain,cycle,valid,fields,global_requested=True):
    bytes_+=int(r.headers.get('Content-Length','0'));gets+=1
   elif r.request.method=='HEAD':heads+=1
   return r
- gy,gx,ry,rx=IDX[domain]
+ gy,gx,ry,rx=(FINE_IDX if expanded else IDX)[domain]
  out={}; details={}
  with session() as s:
   s.hooks['response'].append(hook)
@@ -98,13 +120,14 @@ def aggregate(f,a):
  invalid=np.logical_or.reduce([x<-5 for x in a])
  return np.where(invalid,-6,sum(np.maximum(x,0) for x in a)/3)
 
-def frame(valid,ref,executor,global_requested=True):
+def frame(valid,ref,executor,global_requested=True,expanded=False):
  tick=time.monotonic();cycle=cycle_for(valid,ref)
  if valid%S or cycle%(6*H) or not S<=valid-cycle<=120*H:
   raise ValueError('Interval GFS di luar cakupan tiga sampel per jam')
  # All 3 hourly values from one common cycle; valid hour 3 or >=6.
  jobs=[(D13,cycle,valid,PRIMARY),(D25,cycle,valid,ALT),(D13,cycle,valid-H,ACC),(D13,cycle,valid-2*H,ACC)]
- results=list(executor.map(lambda x:read_file(*x,global_requested),jobs))
+ results=list(executor.map(lambda x:read_file(*x,global_requested,expanded),jobs))
+ shared_global,shared_regional,shared_count=FINE_SHARED if expanded else SHARED
  main={**results[0][0],**results[1][0]}
  # Hujan jumlah 3 jam, radiasi mean tiga interval hourly.
  for f in ACC:
@@ -116,13 +139,13 @@ def frame(valid,ref,executor,global_requested=True):
   if g is not None:
    encoded_g,qcg=quant(f,g);qg.append(encoded_g)
    # 0.13 vs 0.25 common nodes every 3.25 deg. Same interpolation rule + source.
-   gcommon=encoded_g[np.ix_(np.arange(9)*13+296,np.arange(18)*13+1080)]
-   rcommon=encoded_r[np.ix_(np.arange(9)*25,np.arange(18)*25)]
+   gcommon=encoded_g[shared_global]
+   rcommon=encoded_r[shared_regional]
    if not np.array_equal(gcommon,rcommon):raise ValueError('Shared grid point mismatch '+f)
   else:qcg=None
   qc[f]={'global':qcg,'regional':qcr}
  files=[r[1] for r in results]
- stats=dict(valid=iso(valid),cycle=iso(cycle),global_requested=global_requested,wall_seconds=time.monotonic()-tick,transfer_bytes=sum(r['transfer_bytes'] for r in files),get_requests=sum(r['get_requests'] for r in files),fields=qc,files=files,coincident_points=(162 if global_requested else 0))
+ stats=dict(valid=iso(valid),cycle=iso(cycle),global_requested=global_requested,wall_seconds=time.monotonic()-tick,transfer_bytes=sum(r['transfer_bytes'] for r in files),get_requests=sum(r['get_requests'] for r in files),fields=qc,files=files,coincident_points=(shared_count if global_requested else 0))
  print('FRAME',stats['valid'],'cycle',stats['cycle'],'global',global_requested,'MB',round(stats['transfer_bytes']/1e6,2),'seconds',round(stats['wall_seconds'],2),flush=True)
  return np.stack(qg) if qg else None,np.stack(qr),stats["transfer_bytes"]
 

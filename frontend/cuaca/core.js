@@ -186,9 +186,16 @@ const GFS_DOMAINS=Object.fromEntries(WORLD_FIELDS.map(f=>[f,['pressure_msl','cap
 const WORLD = {west:-180,south:-90,east:180,north:90,nx:361,ny:181,res:1}
 const NATIONAL = {west:W,south:S,east:E,north:T,nx,ny,res:.25}
 const REGIONAL_FINE={west:90,south:-16,east:146.03,north:12.08,nx:432,ny:217,res:.13}
-const shapeOf=(key,meta)=>key==='world'?WORLD:key==='ifs'&&meta?.resolution===.1?{...NATIONAL,nx:561,ny:281,res:.1}:key==='gfs'&&meta?.resolution===.13?REGIONAL_FINE:NATIONAL
+const GFS_PREVIEW={west:W,south:S,east:146.16,north:12.08,nx:109,ny:55,res:.52}
+function shapeOf(key,meta) {
+  if(key==='world')return WORLD
+  if(key==='ifs'&&meta?.resolution===.1)return {...NATIONAL,nx:561,ny:281,res:.1}
+  if(key==='gfs'&&meta?.fine)return GFS_PREVIEW
+  if(key==='gfs'&&meta?.resolution===.13)return REGIONAL_FINE
+  return NATIONAL
+}
 const dataShape=d=>d?.shape||shapeOf(d?.key,d?.meta)
-const resolutionText=res=>res===.1?'0,10°':res===.13?'0,13°':res===.25?'0,25°':res===1?'1°':'–'
+const resolutionText=res=>res===.1?'0,10°':res===.13?'0,13°':res===.25?'0,25°':res===.52?'0,52°':res===1?'1°':'–'
 const sameDomains=m=>m&&WORLD_FIELDS.every(f=>m[f]===GFS_DOMAINS[f])&&Object.keys(m).length===WORLD_FIELDS.length
 const plannedCycle=(t,run)=>Math.min(run,Math.floor((t-1)/21600)*21600)
 const fineMeta=c=>c?.width===432&&c.height===217&&c.resolution===.13&&String(c.bounds)==='90,-16,146.03,12.08'&&c.source==='Open-Meteo GFS'&&c.method===GFS_METHOD&&sameDomains(c.domains)&&Array.isArray(c.cycles)&&c.cycles.length===c.count&&c.cycles.every((v,i)=>v===plannedCycle(c.first+i*10800,c.run))
@@ -358,11 +365,15 @@ function gridValue(name, raw) {
   return checked(name, raw / (FIELD_SCALE[name] || 10)) ?? NaN
 }
 function fromGrid(p, t, data = grid) {
+  if(p.empty)return null
+  if(data===grid && data?.meta.fine) {
+    const tile=fineTileAt(p,t)
+    if(tile)return fromGrid(p,t,tile)
+  }
   if (data?.key==='world' && data===grid && data.meta.version===3) {
-    const fine=worldRegionalAt(p,t)||weatherTileAt(p,t)||worldOverviewAt(t)
+    const fine=(!data.meta.fine && worldRegionalAt(p,t))||weatherTileAt(p,t)||worldOverviewAt(t)
     return fine?fromGrid(p,t,fine):null
   }
-  if(p.empty)return null
   const o = offset(t, data)
   if (o < 0) return null
   const {west,south,res,nx,ny}=dataShape(data), N=nx*ny
@@ -592,7 +603,9 @@ function checkMulti(m,c,built,global){
     c.cycleEnd!==c.first+c.count*c.step*3600||
     !Array.isArray(c.fields)||String(c.fields.slice(0,8))!==String(expected.slice(0,8))||
     !c.fields.every((f,i)=>WORLD_FIELDS.includes(f)&&c.fields.indexOf(f)===i))return false
-  if(!global)return c.resolution===({gfs:.13,ifs:.1,aifs:.25})[m]&&hash(c.sha256)&&c.file===m+'-'+c.sha256.slice(0,16)+'.bin'
+  if(c.fine && (m!=='gfs'||!validFineCatalog(c,global)))return false
+  if(!global)return c.resolution===({gfs:c.fine ? .52 : .13,ifs:.1,aifs:.25})[m]&&hash(c.sha256)&&c.file===m+'-'+c.sha256.slice(0,16)+'.bin'
+  if(!Array.isArray(c.days))return false
   let t=c.first
   for(const d of c.days){
     if(d.first!==t||!Number.isInteger(d.count)||d.count<1||d.count>24/c.step||

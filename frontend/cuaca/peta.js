@@ -306,6 +306,31 @@ function drawContext(c) {
   c.strokeRect(l, t, r-l, b-t)
   c.restore()
 }
+function drawMercatorGrid(c,image,g) {
+  for (let j=0;j<g.ny-1;j+=4) {
+    const cells=Math.min(4,g.ny-1-j),top=ypos(g.north-j*g.res),bottom=ypos(g.north-(j+cells)*g.res)
+    c.drawImage(image,.5,j+.5,g.nx-1,cells,xpos(g.west),top,k*(g.east-g.west),bottom-top+.4)
+  }
+}
+function drawFineTiles(c) {
+  const specs=visibleFine()
+  if(!specs.length)return
+  const [west,south,east,north]=grid.meta.fine.bounds
+  c.save()
+  c.beginPath()
+  c.rect(xpos(west),ypos(north),k*(east-west),ypos(south)-ypos(north))
+  c.clip()
+  for(const spec of specs){
+    const tile=cachedWeather(spec)
+    if(!tile)continue
+    const image=weatherTileSheet(tile,times[step])
+    if(!image)continue
+    const g=tile.shape
+    if(worldMode())c.drawImage(image,.5,.5,g.nx-1,g.ny-1,xpos(g.west),ypos(g.north),k*(g.east-g.west),k*(g.north-g.south))
+    else drawMercatorGrid(c,image,g)
+  }
+  c.restore()
+}
 function terrain() {
   if (!k) return
   if (window.satellite?.active) return window.satellite.draw(surface)
@@ -326,19 +351,16 @@ function terrain() {
       const d=cachedWeather(spec), fine=d&&weatherTileSheet(d,times[step])
       if(fine)c.drawImage(fine,.5,.5,60,60,xpos(d.shape.west),ypos(d.shape.south+15),k*15,k*15)
     }
-    const regional=worldRegionalAt({lon,lat},times[step]), fine=regional&&weatherTileSheet(regional,times[step])
+    const regional=!grid.meta.fine&&worldRegionalAt({lon,lat},times[step]), fine=regional&&weatherTileSheet(regional,times[step])
     if(fine){
       const g=dataShape(regional)
       c.drawImage(fine,.5,.5,g.nx-1,g.ny-1,xpos(g.west),ypos(g.north),k*(g.east-g.west),ypos(g.south)-ypos(g.north))
     }
   } else if (lastMap) {
     // Resampling Mercator per pita; potong pita terakhir agar grid .13 tetap tepat.
-    const g=dataShape(grid)
-    for (let j = 0; j < g.ny - 1; j += 4) {
-      const cells=Math.min(4,g.ny-1-j),top=ypos(g.north-j*g.res),bottom=ypos(g.north-(j+cells)*g.res)
-      c.drawImage(sheet,.5,j+.5,g.nx-1,cells,xpos(g.west),top,k*(g.east-g.west),bottom-top+.4)
-    }
+    drawMercatorGrid(c,sheet,dataShape(grid))
   }
+  if(lastMap && grid.meta.fine)drawFineTiles(c)
   c.restore()
   c.save()
   c.beginPath()
@@ -737,7 +759,7 @@ function flow(now) {
       if (A[n] === -32768 || A[n+1] === -32768 || A[n+nx] === -32768 || A[n+nx+1] === -32768) return NaN
       return (A[n] * (1 - a) + A[n + 1] * a) * (1 - b) + (A[n + nx] * (1 - a) + A[n + nx + 1] * a) * b
     }
-    const fine = global ? worldFineVector({lon:dx,lat:dy},times[step]) : null
+    const fine = global || grid?.meta.fine ? worldFineVector({lon:dx,lat:dy},times[step]) : null
     let u = fine ? fine[0] : at(wind[0]), v = fine ? fine[1] : at(wind[1])
     if (!fine && blend != null && previous[0].length === wind[0].length) {
       const a = at(previous[0]), b = at(previous[1])
@@ -828,6 +850,16 @@ async function outlines() {
     }),
   )
 }
+function panMap(dx,dy) {
+  lon+=dx/k
+  lat=inv(merc(lat)+dy/k)
+  // Lanjutkan geser melewati batas proyeksi nasional tanpa mengunci tepi grid.
+  if(model==='gfs'&&grid?.meta.fine&&!window.satellite?.active&&!insideIndonesiaGrid()) {
+    changeModel('world',{view:{lon,lat,scale:k},keepPoint:true})
+    return
+  }
+  paint()
+}
 function mapEvents() {
   // Perubahan ukuran kontrol tidak selalu mengubah ukuran kanvas.
   const controls = new ResizeObserver(() => {
@@ -902,9 +934,8 @@ function mapEvents() {
     if (e.key.startsWith('Arrow')) {
       stopCamera(true)
       e.preventDefault()
-      lon += (((e.key === 'ArrowRight') - (e.key === 'ArrowLeft')) * 85) / k
-      lat += (((e.key === 'ArrowUp') - (e.key === 'ArrowDown')) * 85) / k
-      paint()
+      panMap(((e.key === 'ArrowRight') - (e.key === 'ArrowLeft')) * 85,
+             ((e.key === 'ArrowUp') - (e.key === 'ArrowDown')) * 85)
     }
   }
   const pointers = new Map()
@@ -935,14 +966,12 @@ function mapEvents() {
     probe.hidden = true
     if (Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 5) p.moved = true
     const d = pointers.size === 2 ? dist() : 0
-    if (!d) {
-      lon -= (e.clientX - p.x) / k
-      lat = inv(merc(lat) + (e.clientY - p.y) / k)
-    }
+    if (!d && !p.moved) return
+    const dx=p.x-e.clientX, dy=e.clientY-p.y
     p.x = e.clientX
     p.y = e.clientY
     if (d) zoom(dist() / d)
-    else paint()
+    else panMap(dx,dy)
   }
   map.onpointerup = (e) => {
     const p = pointers.get(e.pointerId)
@@ -969,6 +998,8 @@ function mapEvents() {
     }
   }
   document.addEventListener('visibilitychange',scheduleFlow)
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)weatherPump()})
+  window.addEventListener('online',()=>{weatherFailed.clear();weatherPump()})
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera() })
   lessMotion.addEventListener('change', () => {
     if (lessMotion.matches) { stopCamera(); stopBlend() }

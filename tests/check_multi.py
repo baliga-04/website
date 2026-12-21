@@ -20,6 +20,8 @@ with sync_playwright() as pw:
     p=browser.new_page(viewport={'width':1280,'height':800},reduced_motion='reduce')
     p.set_default_timeout(45000)
     errors=[]
+    fine_requests=[]
+    p.on('request',lambda req:fine_requests.append(req.url) if '/gfs/fine/' in req.url else None)
     p.on('pageerror',lambda err:errors.append(str(err)))
     p.on('console',lambda msg:print(msg.text[:200],flush=True) if msg.type=='warning' else None)
     p.route('**/*',lambda route:route.continue_() if route.request.url.startswith(base) else route.abort())
@@ -37,18 +39,29 @@ with sync_playwright() as pw:
     assert actual==a.flatten().tolist()*8
     p.wait_for_function("worldMode() && grid?.meta.model==='gfs' && lastMap")
     assert p.evaluate('toLon(0)<=60 && toLon(w)>=158 && toLat(h)<=-45 && toLat(0)>=30')
+    assert not fine_requests, 'Fine data downloaded before zoom'
     for _ in range(7):
         p.click('#plus')
-    p.wait_for_function("grid?.key==='gfs' && lastMap")
+    p.wait_for_function("grid?.key==='gfs' && lastMap && interpAt(lat,lon)?.resolution===.13")
+    snapshot=p.evaluate("""async ()=>{
+        const s=finePointSpec(grid.meta,{lon,lat},times[step]), tile=cachedWeather(s)
+        const bytes=await crypto.subtle.digest('SHA-256',tile.values)
+        return [s.url,tile.meta.count,tile.shape.ny,tile.shape.nx,
+                Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('')]
+    }""")
+    name,count,ny,nx,digest=snapshot
+    fine=adaptive.decode((site/name).read_bytes(),(10,count,ny,nx),'zstd-adaptive')
+    assert hashlib.sha256(fine).hexdigest()==digest, 'GFS 0.13 Python/browser mismatch'
+    assert len(fine_requests)<120, 'Unnecessary full-day GFS download'
     p.click('#national')
     for m,res in [('gfs',.13),('ifs',.1),('aifs',.25)]:
         print('Testing',m,flush=True)
         if m!='gfs':p.select_option('#model',m)
-        ready=f"grid?.key==='{m}'&&grid.shape.res==={res}&&lastMap"
+        ready=f"grid?.key==='{m}'&&lastMap&&interpAt(lat,lon)?.resolution==={res}"
         p.wait_for_function(ready)
         reg=catalog['models'][m]
         packed=(site/'rolling-data'/reg['file']).read_bytes()
-        ny,nx={'gfs':(217,432),'ifs':(281,561),'aifs':(113,225)}[m]
+        ny,nx={'gfs':(55,109),'ifs':(281,561),'aifs':(113,225)}[m]
         raw=adaptive.decode(packed,(len(reg['fields']),reg['count'],ny,nx),'zstd-adaptive')
         digest=p.evaluate("""async ()=>Array.from(new Uint8Array(await crypto.subtle.digest(
           'SHA-256',grid.values))).map(v=>v.toString(16).padStart(2,'0')).join('')""")
@@ -60,6 +73,12 @@ with sync_playwright() as pw:
         assert p.input_value('#model')==m
         assert p.evaluate('times.length')==(28 if m=='aifs' else 56)
         assert p.evaluate("hasLayer(layers.findIndex(a=>a[6]==='convective_inhibition'))")==('convective_inhibition' in p.evaluate('grid.meta.fields'))
+        if m=='gfs':
+            p.evaluate('z=24;lon=145;lat=-35;paint();pickPoint(w/2,h/2)')
+            p.wait_for_function("rows[step]?.resolution===.13 && rows.every(r=>r?.resolution===.13)")
+            assert p.evaluate('worldMode() && Number.isFinite(rows[step][0])')
+            assert p.evaluate('finePointSpec(grid.meta,{lon:159,lat:-35},times[step])===null')
+            print('PASS GFS 0.13 Australia, seven-day point series',flush=True)
         p.evaluate('z=6;lon=0;lat=30;pickPoint(xpos(0),ypos(30));paint()')
         p.wait_for_function('rows[step]?.resolution===.25&&Number.isFinite(rows[step][0])')
         p.evaluate('z=18;lon=117;lat=-3;pickPoint(xpos(117),ypos(-3));go(nearest(Date.now()+3*H));paint()')
