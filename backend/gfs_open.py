@@ -21,8 +21,8 @@ assert abs(LAT13[0]+89.912125)<.003
 LON13=-180+np.arange(3072)*360/3072
 LAT25=-90+np.arange(721)*.25;LON25=-180+np.arange(1440)*.25
 GLAT=LAT25;GLON=np.r_[LON25,180]
-RLAT=-16+np.arange(math.ceil(28/.13)+1)*.13
-RLON=90+np.arange(math.ceil(56/.13)+1)*.13
+RLAT=-45+np.arange(math.ceil(28/.13)+1)*.13
+RLON=60+np.arange(math.ceil(56/.13)+1)*.13
 def nearest(centers,target):
  i=np.searchsorted(centers,target).clip(1,len(centers)-1);return np.where(np.abs(centers[i]-target)<np.abs(centers[i-1]-target),i,i-1)
 def lonidx(lons,target):
@@ -127,7 +127,7 @@ def frame(valid,ref,executor,global_requested=True):
 
 DOMAINS_BY_FIELD = {f: D13 if f in PRIMARY else D25 for f in F}
 REGIONAL_GRID = dict(width=len(RLON),height=len(RLAT),resolution=.13,
-                     bounds=[90,-16,146.03,12.08])
+                     bounds=[60,-45,158,30])
 SOURCE = 'Open-Meteo GFS'
 METHOD = 'om-spatial-gaussian-nearest-3h-v1'
 
