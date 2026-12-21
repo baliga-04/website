@@ -123,16 +123,46 @@ with sync_playwright() as pw:
     }""")
     for m,res in [('gfs',.13),('ifs',.1),('aifs',.25)]:
         print('Testing',m,flush=True)
+        if m in ('ifs','aifs'):
+            # Delay the global index beyond the first regional paint. A slow
+            # connection must not leave blank strips while the center refines.
+            p.set_viewport_size({'width':1280,'height':589})
+            p.wait_for_function("h===map.clientHeight && toLon(0)<82 && toLon(w)>153")
+            p.evaluate("""()=>{
+                const original=worldCatalog
+                const held=new Promise(resolve=>window.releaseIndex=resolve)
+                worldCatalog=async (...args)=>{await held;return original(...args)}
+                window.restoreIndex=()=>{worldCatalog=original;releaseIndex()}
+            }""")
         if m!='gfs':p.select_option('#model',m)
         ready=f"grid?.key==='{m}'&&lastMap&&interpAt(lat,lon)?.resolution==={res}"
         p.wait_for_function(ready)
         reg=catalog['models'][m]
         packed=(site/'rolling-data'/reg['file']).read_bytes()
         ny,nx={'gfs':(55,109),'ifs':(57,113),'aifs':(113,225)}[m]
-        raw=adaptive.decode(packed,(len(reg['fields']),reg['count'],ny,nx),'zstd-adaptive')
+        edge=reg['edge']
+        raw=adaptive.decode(packed[:edge['offset']],(len(reg['fields']),reg['count'],ny,nx),'zstd-adaptive')
         digest=p.evaluate("""async ()=>Array.from(new Uint8Array(await crypto.subtle.digest(
           'SHA-256',grid.values))).map(v=>v.toString(16).padStart(2,'0')).join('')""")
         assert digest==hashlib.sha256(raw).hexdigest(),m+' Python/browser mismatch'
+        edge_raw=adaptive.decode(packed[edge['offset']:],(len(edge['fields']),reg['count'],edge['ny'],edge['nx']),'zstd-adaptive')
+        edge_digest=p.evaluate("""async ()=>Array.from(new Uint8Array(await crypto.subtle.digest(
+          'SHA-256',grid.edge.values))).map(v=>v.toString(16).padStart(2,'0')).join('')""")
+        assert edge_digest==hashlib.sha256(edge_raw).hexdigest(),m+' edge decoder mismatch'
+        if m in ('ifs','aifs'):
+            for layer in (0,4):
+                p.evaluate('i=>{layer=i;refreshRows()}',layer)
+                assert p.evaluate("""!grid.backdrop&&[82,153].every(x=>{
+                    const pt={lon:x,lat:-4}, row=interpAt(pt.lat,x)
+                    const px=xpos(x),py=ypos(pt.lat)
+                    showProbe(px,py)
+                    const rgb=surface.getImageData(px*surface.canvas.width/w,py*surface.canvas.height/h,1,1).data
+                    return row?.resolution===2 && Number.isFinite(row.val) && !probe.hidden &&
+                        worldFineVector(pt,times[step])?.every(Number.isFinite) &&
+                        !(rgb[0]===25&&rgb[1]===55&&rgb[2]===72)
+                })"""),m+' missing edge before global catalog'
+            p.evaluate('restoreIndex();layer=0;refreshRows()')
+            print('PASS',m,'wind and cloud without global requests',flush=True)
         del raw,packed
         if m=='ifs':
             assert p.evaluate('loadingChecks.paints>0&&!loadingChecks.box&&!loadingChecks.warning'),p.evaluate('loadingChecks')

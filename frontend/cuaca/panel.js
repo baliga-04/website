@@ -675,13 +675,29 @@ function openDialog(fn) {
   fn()
   $('modal').showModal()
 }
-function update() {
+function update(built) {
   const at = following ? Date.now() : times[step]
   period()
   step = nearest(at)
   refreshRows()
   loadPoint(true)
-  loadMap(true)
+  loadMap(true,built)
+}
+// Periksa penanda kecil saja. Katalog dan grid yang sedang dipakai tetap
+// terlihat sampai seluruh berkas dari terbitan baru selesai diverifikasi.
+let checkingRelease=false
+async function checkRelease(){
+  if(!multi||document.hidden||checkingRelease||!grid)return
+  const owner=grid
+  checkingRelease=true
+  try{
+    const v=await getJSON('rolling-data/version.json?minute='+Math.floor(Date.now()/60000),8000)
+    if(grid===owner&&Number.isSafeInteger(v.built)&&v.built>owner.meta.built){
+      await loadMap(true,v.built)
+    }
+  }catch{
+    // Koneksi terputus tidak membatalkan data yang masih berlaku.
+  }finally{checkingRelease=false}
 }
 let regionalSelection=null, regionalPrefer=false, regionalPinned=false
 function changeModel(next,transition=null) {
@@ -826,19 +842,24 @@ function init() {
   $('help').onclick = $('status').onclick = () => window.satellite?.active ? window.satellite.info() : openDialog(info)
   $('close').onclick = () => $('modal').close()
   $('modal').onclose = () => { if (!$('modal').open) detailRev++ }
+  let lastUpdate=Date.now(),lastCheck=lastUpdate
+  function checkTime(){
+    const now=Date.now()
+    updateClock()
+    if((!grid&&now-lastUpdate>=60000)||mid(now)-3*D!==mid(times[0])||now-lastUpdate>=900000){
+      lastUpdate=lastCheck=now
+      update()
+    }else{
+      if(now-lastCheck>=60000){lastCheck=now;checkRelease()}
+      if(!$('modal').open&&following&&nearest(now)!==step)show(nearest(now))
+    }
+  }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) play(false)
-    else { updateClock(); update() }
+    else checkTime()
   })
-  let lastUpdate = Date.now()
-  setInterval(() => {
-    if (document.hidden) return
-    updateClock()
-    if (mid(Date.now()) - 3 * D !== mid(times[0]) || Date.now() - lastUpdate >= 900000) {
-      lastUpdate = Date.now()
-      update()
-    } else if (!$('modal').open && following && nearest(Date.now()) !== step) show(nearest(Date.now()))
-  }, 1000)
+  window.addEventListener('online',()=>{if(!document.hidden)grid?checkRelease():update()})
+  setInterval(()=>{if(!document.hidden)checkTime()},1000)
   new ResizeObserver(() => {
     resize()
     reveal()

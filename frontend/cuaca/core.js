@@ -196,7 +196,7 @@ function shapeOf(key,meta) {
   return NATIONAL
 }
 const dataShape=d=>d?.shape||shapeOf(d?.key,d?.meta)
-const resolutionText=res=>res===.1?'0,10°':res===.13?'0,13°':res===.25?'0,25°':res===.5?'0,50°':res===.52?'0,52°':res===1?'1°':'–'
+const resolutionText=res=>res===.1?'0,10°':res===.13?'0,13°':res===.25?'0,25°':res===.5?'0,50°':res===.52?'0,52°':res===1?'1°':res===2?'2°':'–'
 const sameDomains=m=>m&&WORLD_FIELDS.every(f=>m[f]===GFS_DOMAINS[f])&&Object.keys(m).length===WORLD_FIELDS.length
 const plannedCycle=(t,run)=>Math.min(run,Math.floor((t-1)/21600)*21600)
 const fineMeta=c=>c?.width===432&&c.height===217&&c.resolution===.13&&String(c.bounds)==='90,-16,146.03,12.08'&&c.source==='Open-Meteo GFS'&&c.method===GFS_METHOD&&sameDomains(c.domains)&&Array.isArray(c.cycles)&&c.cycles.length===c.count&&c.cycles.every((v,i)=>v===plannedCycle(c.first+i*10800,c.run))
@@ -263,14 +263,17 @@ async function getJSON(url, ms = 20000, signal) {
   if (!r.ok) throw Error('HTTP ' + r.status)
   return r.json()
 }
-let catalogPending
-function catalog() {
-  return catalogPending ??= readCatalog().finally(() => { catalogPending = null })
+const pendingCatalogs=new Map()
+function catalog(built) {
+  if(!pendingCatalogs.has(built)){
+    pendingCatalogs.set(built,readCatalog(built).finally(()=>pendingCatalogs.delete(built)))
+  }
+  return pendingCatalogs.get(built)
 }
-async function readCatalog() {
+async function readCatalog(built) {
   for (const base of local ? ['rolling-data/', remote] : ['rolling-data/']) {
     try {
-      const info = await getJSON(base + 'index.json', 15000)
+      const info = await getJSON(base+'index.json'+(built?'?v='+built:''),15000)
       if(multi){
         if(info.version!==5||!REGIONAL_MODELS.every(m=>checkMulti(m,info.models[m],info.built,false)))throw Error('Snapshot regional rusak')
         return {base,info}
@@ -308,10 +311,10 @@ function validWorldMeta(c) {
       hash(d.overview) && Array.isArray(d.cycles) && d.cycles.length===8 && d.cycles.every((v,j)=>v===plannedCycle(d.first+j*10800,c.run)) &&
       Array.isArray(d.hashes) && d.hashes.length===288 && d.hashes.every(hash))
 }
-async function worldCatalog(m=worldModel) {
+async function worldCatalog(m=worldModel,built) {
   if(multi){
     const base='global-data/'+m+'/'
-    const info=await getJSON(base+'index.json')
+    const info=await getJSON(base+'index.json'+(built?'?v='+built:''))
     if(!checkMulti(m,info,info.built,true))throw Error('Katalog global rusak')
     return {info,base}
   }
@@ -346,12 +349,24 @@ async function readGrid(m, meta, base) {
     if (hash !== meta.sha256) throw Error('Checksum grid tidak cocok')
   }
   const shape=shapeOf(m,meta)
-  const buf = meta.codec ? await unpackWeather(bytes,[meta.fields.length,meta.count,shape.ny,shape.nx]) : await new Response(
+  // Kedua aliran sudah lolos satu checksum. Jangan tampilkan satu sisi
+  // sambil menunggu katalog lain atau mencampur data terbitan sebelumnya.
+  const edge=meta.edge
+  if(edge&&edge.offset>=bytes.byteLength)throw Error('Pratinjau tepi terpotong')
+  const body=edge?bytes.slice(0,edge.offset):bytes
+  const buf = meta.codec ? await unpackWeather(body,[meta.fields.length,meta.count,shape.ny,shape.nx]) : await new Response(
     new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
   ).arrayBuffer()
-  const g=shapeOf(m,meta)
-  if (buf.byteLength !== meta.count * g.nx * g.ny * meta.fields.length * 2) throw Error('Ukuran grid tidak cocok')
-  return { key: m, meta, base, shape:g, values: new Int16Array(buf) }
+  if (buf.byteLength !== meta.count * shape.nx * shape.ny * meta.fields.length * 2) throw Error('Ukuran grid tidak cocok')
+  const data={key:m,meta,base,shape,values:new Int16Array(buf)}
+  if(edge){
+    const {west,south,nx,ny,res,fields}=edge
+    const raw=await unpackWeather(bytes.slice(edge.offset),[fields.length,meta.count,ny,nx])
+    if(raw.byteLength!==fields.length*meta.count*nx*ny*2)throw Error('Ukuran pratinjau tepi tidak cocok')
+    data.edge={key:'edge',meta:{...meta,fields,resolution:res},values:new Int16Array(raw),
+      shape:{west,south,nx,ny,res,east:west+(nx-1)*res,north:south+(ny-1)*res}}
+  }
+  return data
 }
 function offset(t, data = grid) {
   if (!data) return -1
@@ -510,14 +525,15 @@ function gridNotice(loading) {
   box.querySelector('span').textContent = loading ? 'Memuat ' + MODELS[model] + '…' : 'Grid belum tersedia'
   box.querySelector('button').hidden = loading
 }
-async function loadMap(update = false) {
+async function loadMap(update = false,built) {
   gridNotice(true)
   const id = ++gridRev,
     m = model
   if (m==='world') {
     try {
-      const {info,base}=await worldCatalog()
+      const {info,base}=await worldCatalog(worldModel,built)
       if(id!==gridRev)return
+      if(grid?.key==='world'&&grid.meta.built>info.built)throw Error('Katalog global lama')
       const same=grid?.key==='world'&&grid.meta.built===info.built&&grid.meta.run===info.run&&grid.base===base
       const next=same?grid:worldOwner(info,base)
       await loadWorldDay(next,times[step])
@@ -552,8 +568,9 @@ async function loadMap(update = false) {
       if (id !== gridRev) return
       grid = next
     } else {
-      const { info, base } = await catalog()
+      const { info, base } = await catalog(built)
       if (id !== gridRev) return
+      if(grid?.key===m&&grid.meta.built>info.built)throw Error('Katalog regional lama')
       const next = await fetchGrid(m, info.models[m], base)
       if (id !== gridRev) return
       indexData = info
@@ -608,6 +625,13 @@ function checkMulti(m,c,built,global){
     !Array.isArray(c.fields)||String(c.fields.slice(0,8))!==String(expected.slice(0,8))||
     !c.fields.every((f,i)=>WORLD_FIELDS.includes(f)&&c.fields.indexOf(f)===i))return false
   if(c.fine && !validFineCatalog(c,global))return false
+  if(c.edge){
+    const e=c.edge
+    if(global||e.west!==44||e.south!==-65||e.nx!==69||e.ny!==66||e.res!==2||
+       !Number.isSafeInteger(e.offset)||e.offset<=0||!Array.isArray(e.fields)||
+       String(e.fields.slice(0,8))!==String(expected.slice(0,8))||
+       !e.fields.every((f,i)=>WORLD_FIELDS.includes(f)&&e.fields.indexOf(f)===i))return false
+  }
   if(!global)return c.resolution===({gfs:c.fine ? .52 : .13,ifs:c.fine ? .5 : .1,aifs:.25})[m]&&hash(c.sha256)&&c.file===m+'-'+c.sha256.slice(0,16)+'.bin'
   if(!Array.isArray(c.days))return false
   let t=c.first

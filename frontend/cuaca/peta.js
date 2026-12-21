@@ -93,7 +93,7 @@ function pickPoint(cx, cy) {
     pLon = toLon(cx)
   if(regionalCoverage()&&!regionalPoint(pLat,pLon)) {
     if(Math.abs(pLon)>180)return
-    if(grid.backdrop&&!edgeLayerAvailable())return toast(layers[layer][0]+' hanya tersedia pada grid Indonesia.')
+    if((grid.edge||grid.backdrop)&&!edgeLayerAvailable())return toast(layers[layer][0]+' hanya tersedia pada grid Indonesia.')
     // Titik di luar zona Indonesia menggunakan kalender global.
     const scale=Math.max(k,REGIONAL_ZOOM*Math.min(w/360,h/180))
     changeModel('world',{view:{lon:pLon,lat:pLat,scale}})
@@ -303,7 +303,7 @@ function drawContext(c) {
   c.font = '600 11px "IBM Plex Sans", sans-serif'
   const margins = [[0,0,l,h],[r,0,w,h],[0,0,w,t],[0,b,w,h]]
   margins.sort((a,b) => (b[2]-b[0])*(b[3]-b[1]) - (a[2]-a[0])*(a[3]-a[1]))
-  const reason=regionalCoverage() ? (grid.backdrop&&!edgeLayerAvailable()?'Lapisan hanya tersedia di Indonesia':
+  const reason=regionalCoverage() ? ((grid.edge||grid.backdrop)&&!edgeLayerAvailable()?'Lapisan hanya tersedia di Indonesia':
     grid.backdropFailed?'Data tepi belum tersedia':'Memuat data…') : 'Di luar cakupan model'
   for (const text of [reason, 'Tanpa data']) {
     if (margins.some(([x,y,right,bottom]) => right-x>70 && bottom-y>30 &&
@@ -373,7 +373,7 @@ function terrain() {
     }
   } else if (lastMap) {
     const overview=backdrop&&weatherTileSheet(backdrop,times[step])
-    if(overview)drawMercatorGrid(c,overview,WORLD)
+    if(overview)drawMercatorGrid(c,overview,dataShape(backdrop))
     if(margins)for(const spec of visibleWeather()){
       const tile=cachedWeather(spec), image=tile&&weatherTileSheet(tile,times[step])
       if(image)drawMercatorGrid(c,image,tile.shape)

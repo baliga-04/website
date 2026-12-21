@@ -101,9 +101,6 @@ class IfsTiles(unittest.TestCase):
             if name.startswith('fine/'):
                 self.assertEqual(data.shape[:2], (10, 1))
                 self.assertEqual(data[9, 0, 0, 0], 15+int(name.split('/')[1]))
-            elif name.startswith('ifs-'):
-                self.assertEqual(data.shape, (10, 2, 57, 113))
-                np.testing.assert_array_equal(data[9, :, 0, 0], [15, 16])
             return 'a'*64
         with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(2) as pool, \
              patch.object(build, 'SITE', Path(tmp)), patch.object(build, 'save', save), \
@@ -112,9 +109,56 @@ class IfsTiles(unittest.TestCase):
             path.parent.mkdir(parents=True)
             reg = build.build('ifs', 172800, pool, None)
             world = json.loads(path.read_text())
+            packed = (Path(tmp)/'rolling-data'/reg['file']).read_bytes()
+        edge = reg['edge']
+        self.assertEqual(edge['fields'], world['fields'])
+        self.assertNotIn('edge', world)
+        self.assertNotIn('convective_inhibition', edge['fields'])
+        preview = adaptive.decode(packed[:edge['offset']], (10, 2, 57, 113), build.MODE)
+        outside = adaptive.decode(packed[edge['offset']:], (8, 2, 66, 69), build.MODE)
+        np.testing.assert_array_equal(preview[9, :, 0, 0], [15, 16])
+        np.testing.assert_array_equal(outside[0, :, 0, 0], [15, 16])
         self.assertNotIn('fine', world)
         self.assertNotIn('convective_inhibition', world['fields'])
         self.assertEqual(reg['fields'], e.CORE+e.OPTIONAL)
         self.assertEqual(reg['resolution'], .5)
         self.assertEqual([(d['first'], d['count']) for d in reg['fine']['days']],
                          [(162000, 1), (172800, 1)])
+
+
+class RegionalEdges(unittest.TestCase):
+    def test_world_nodes_and_bounds(self):
+        y, x = np.indices((721, 1441))
+        overview = np.stack([x, y])[:, ::4, ::4]
+        crop = build.edge_preview(overview)
+        self.assertEqual(crop.shape, (2, 66, 69))
+        self.assertTrue(np.shares_memory(crop, overview))
+        np.testing.assert_array_equal(crop[0, 0, :], np.arange(896, 1441, 8))
+        np.testing.assert_array_equal(crop[1, :, 0], np.arange(100, 621, 8))
+        with self.assertRaises(ValueError):
+            build.edge_preview(overview[:, :, :-1])
+
+    def test_both_streams_are_verified_and_hashed_together(self):
+        rng = np.random.default_rng(5)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for model, ny, nx, count in [('gfs', 55, 109, 10), ('ifs', 57, 113, 9), ('aifs', 113, 225, 8)]:
+                with self.subTest(model=model):
+                    fields = list(g.F[:count])
+                    regional = list(g.F) if model=='ifs' else fields
+                    reg = dict(model=model, count=2, fields=regional)
+                    values = rng.integers(-400, 400, (len(regional), 2, ny, nx), dtype='<i2')
+                    data = rng.integers(-400, 400, (count, 2, 66, 69), dtype='<i2')
+                    build.save_regional(root, reg, values, data, fields)
+                    edge = reg['edge']
+                    self.assertEqual((edge['west'], edge['south'], edge['res']), (44, -65, 2))
+                    self.assertEqual((edge['nx'], edge['ny'], edge['fields']), (69, 66, fields))
+                    packed = (root/reg['file']).read_bytes()
+                    self.assertEqual(hashlib.sha256(packed).hexdigest(), reg['sha256'])
+                    self.assertEqual(reg['file'], model+'-'+reg['sha256'][:16]+'.bin')
+                    a = adaptive.decode(packed[:edge['offset']], values.shape, build.MODE)
+                    b = adaptive.decode(packed[edge['offset']:], data.shape, build.MODE)
+                    np.testing.assert_array_equal(a, values)
+                    np.testing.assert_array_equal(b, data)
+                    with self.assertRaises(ValueError):
+                        build.save_regional(root, reg, values, data[:, :1], fields)

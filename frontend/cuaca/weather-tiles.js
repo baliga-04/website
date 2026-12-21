@@ -9,7 +9,8 @@ function regionalCoverage(){
 }
 function edgeLayerAvailable(){
   const name=layers[layer][6]
-  return name==='wind'||!!grid?.backdrop?.meta.fields.includes(name)
+  const fields=grid?.edge?.meta.fields||grid?.backdrop?.meta.fields
+  return name==='wind'||!!fields?.includes(name)
 }
 // Di mode ID, tile global hanya mengisi area di luar grid nasional ECMWF.
 // GFS punya tile 0,13° sendiri sampai batas Indo-Pasifik.
@@ -113,7 +114,7 @@ function fineLabel(base) {
   const detail=resolutionText(res)
   if(specs[0].meta.model==='ifs')return loaded===specs.length?detail:detail+' / '+base
   const mixed=toLon(0)<west||toLon(w)>east||toLat(h)<south||toLat(0)>north
-  if(mixed && regionalCoverage() && loaded===specs.length)base=regionalBackdrop(times[step])?'1°':'tepi belum termuat'
+  if(mixed && regionalCoverage() && loaded===specs.length)base=backdropLabel()
   return loaded===specs.length&&!mixed?detail:detail+' / '+base
 }
 function tileCoords(p) {
@@ -168,13 +169,14 @@ function regionalResolutionLabel(){
   const base=fineLabel(resolutionText(dataShape(grid).res))
   if(grid?.meta.fine&&model==='gfs')return base
   if(!regionalCoverage()||insideIndonesiaGrid())return base
-  if(!grid.backdrop)return base+' · '+(grid.backdropFailed?'tepi belum termuat':'memuat tepi')
+  if(!grid.backdrop&&!grid.edge)return base+' · '+(grid.backdropFailed?'tepi belum termuat':'memuat tepi')
   if(!edgeLayerAvailable())return base+' · hanya regional'
+  if(!grid.backdrop)return base+' / '+backdropLabel()
   const specs=visibleWeather()
   const loaded=specs.filter(s=>weatherCache.has(s.id)).length
   const labels=new Set([base])
   if(loaded)labels.add('0,25°')
-  if(loaded<specs.length)labels.add(regionalBackdrop(times[step])?'1°':'tepi belum termuat')
+  if(loaded<specs.length)labels.add(backdropLabel())
   return [...labels].join(' / ')
 }
 function weatherResolutionLabel() {
@@ -226,10 +228,10 @@ function scheduleWeatherTiles() {
       const current=point(times[step])
       if(current)wanted.set(current.id,current)
     }
-    const fine=visibleFine()
+    const fine=visibleFine(),edges=[]
     const distance=s=>Math.abs(s.shape.west+s.shape.east-2*lon)+Math.abs(s.shape.south+s.shape.north-2*lat)
     fine.sort((a,b)=>distance(a)-distance(b))
-    for(const s of fine)wanted.set(s.id,s)
+    if(worldMode())for(const s of fine)wanted.set(s.id,s)
     for(const s of visibleWeather()){
       // Hanya lewati tile global jika frame regional tersedia pada waktu ini.
       if(fine.length){
@@ -238,7 +240,13 @@ function scheduleWeatherTiles() {
         if(Math.max(left,toLon(0))>=west&&Math.min(left+15,toLon(w))<=east&&
            Math.max(bottom,toLat(h))>=south&&Math.min(bottom+15,toLat(0))<=north)continue
       }
-      wanted.set(s.id,s)
+      if(worldMode())wanted.set(s.id,s)
+      else edges.push(s)
+    }
+    // Sisipkan tile tepi di sela tile nasional setelah titik terpilih.
+    if(!worldMode())for(let i=0;i<Math.max(fine.length,edges.length);i++){
+      if(fine[i])wanted.set(fine[i].id,fine[i])
+      if(edges[i])wanted.set(edges[i].id,edges[i])
     }
     // Hari pertama/terakhir bisa terbagi antara dua sumber. Map menggabungkan
     // permintaan yang jatuh pada tile dan hari yang sama.
@@ -308,7 +316,7 @@ function detailAt(p,t){
   if(tile)return tile
   if(worldMode())return (!grid?.meta.fine&&worldRegionalAt(p,t))||weatherTileAt(p,t)
   if(!regionalCoverage()||regionalPoint(p.lat,p.lon)||Math.abs(p.lon)>180||Math.abs(p.lat)>90)return null
-  return weatherTileAt(p,t)||regionalBackdrop(t)
+  return weatherTileAt(p,t)||regionalBackdrop(t,p)
 }
 function worldFineVector(p,t){
   const d=detailAt(p,t)
@@ -341,22 +349,38 @@ function worldOwner(meta,base){
 }
 // Pratinjau global mengisi sisi layar di luar grid rinci dan saat tile dimuat.
 // Pertahankan hanya hari aktif di mode ID, dengan siklus yang sama.
-function regionalBackdrop(t){
-  return grid?.backdrop ? worldOverviewAt(t,grid.backdrop) : null
+function regionalBackdrop(t,p){
+  const global=worldOverviewAt(t,grid?.backdrop)
+  if(global)return global
+  const edge=grid?.edge
+  if(!edge||offset(t,edge)<0)return null
+  const g=edge.shape
+  if(p&&(p.lon<g.west||p.lon>g.east||p.lat<g.south||p.lat>g.north))return null
+  return edge
+}
+function backdropLabel(){
+  const d=regionalBackdrop(times[step])
+  return d?resolutionText(d.shape.res):'tepi belum termuat'
+}
+function needsOverview(owner){
+  const g=owner.edge?.shape
+  return !g||owner.key==='gfs'||toLon(0)<g.west||toLon(w)>g.east||toLat(h)<g.south||toLat(0)>g.north
 }
 async function requestBackdrop(owner,t){
-  if(owner.backdropPending||regionalBackdrop(t)||Date.now()-(owner.backdropFailed??-Infinity)<30000)return
+  if(owner.backdropPending||worldOverviewAt(t,owner.backdrop)||
+     (owner.backdrop&&!needsOverview(owner))||Date.now()-(owner.backdropFailed??-Infinity)<30000)return
   owner.backdropPending=true
   try{
     if(!owner.backdrop){
-      const {info,base}=await worldCatalog(owner.key)
+      const {info,base}=await worldCatalog(owner.key,owner.meta.built)
       if(grid!==owner)return
       if(info.model!==owner.key||info.built!==owner.meta.built||info.run!==owner.meta.run||
          info.step!==owner.meta.step)throw Error('Siklus model berbeda')
       owner.backdrop=worldOwner(info,base)
+      owner.backdropFailed=null
       refreshWeatherSoon()
     }
-    if(grid!==owner)return
+    if(grid!==owner||!needsOverview(owner))return
     const d=await loadWorldDay(owner.backdrop,t)
     if(!d)throw Error('Hari di luar cakupan')
     owner.backdropFailed=null

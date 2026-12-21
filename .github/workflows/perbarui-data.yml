@@ -1,9 +1,9 @@
 name: Perbarui data
 on:
   push:
-    branches: [main, 'perbaikan/muat-ulang-peta', 'perbaikan/cakupan-multimodel', 'fitur/gfs-indo-pasifik', 'perbaikan/jam-model', 'perbaikan/lokasi-waktu', 'perbaikan/pantauan-tropis', 'fitur/multimodel-terpadu', 'perbaikan/presisi-cuaca', 'perbaikan/tahap-1', 'fitur/weather-tiles', 'fitur/gfs-openmeteo', 'perbaikan/zoom-gfs', 'perbaikan/gfs-terpadu']
+    branches: [main, 'perbaikan/tepi-sejak-awal', 'perbaikan/muat-ulang-peta', 'perbaikan/cakupan-multimodel', 'fitur/gfs-indo-pasifik', 'perbaikan/jam-model', 'perbaikan/lokasi-waktu', 'perbaikan/pantauan-tropis', 'fitur/multimodel-terpadu', 'perbaikan/presisi-cuaca', 'perbaikan/tahap-1', 'fitur/weather-tiles', 'fitur/gfs-openmeteo', 'perbaikan/zoom-gfs', 'perbaikan/gfs-terpadu']
   schedule:
-    - cron: "15 5,11,17,23 * * *"
+    - cron: "12 * * * *"
   workflow_dispatch:
     inputs:
       preview_artifact:
@@ -20,7 +20,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  cek:
+    name: Periksa ketersediaan siklus dan rentang waktu
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.check.outputs.should_build }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s tests -p test_cek_pembaruan.py -v
+      - id: check
+        if: github.event_name == 'schedule'
+        run: python -m backend.cek_pembaruan
   masak:
+    needs: cek
+    if: github.event_name != 'schedule' || needs.cek.outputs.build == 'true'
     name: Uji dan siapkan peta Indonesia dan global
     runs-on: ubuntu-latest
     timeout-minutes: 90

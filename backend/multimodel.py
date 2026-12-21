@@ -11,6 +11,7 @@ MAX_SITE_BYTES=800_000_000
 FINE_CELLS=64
 IFS_FINE_CELLS=112
 IFS_PREVIEW_STRIDE=5
+EDGE=dict(west=44,south=-65,nx=69,ny=66,res=2)
 
 def fine_catalog(model='gfs'):
     if model=='ifs':
@@ -48,16 +49,46 @@ def indonesia_preview(frame):
     # Satu dari empat simpul per sumbu. Salin agar seluruh bidang dapat dilepas.
     return frame[:,g.Y0:g.Y0+217:4,g.X0:g.X0+433:4].copy()
 
-def save(root, name, a):
-    blob=codec.encode(a,MODE)
+def edge_preview(overview):
+    """Exact nodes of the 1° overview, from 44°E to 180°E and 65°S to 65°N."""
+    if overview.shape[-2:]!=(181,361):
+        raise ValueError('Overview geometry')
+    y,x=EDGE['south']+90,EDGE['west']+180
+    stride=EDGE['res']
+    return overview[...,y:y+EDGE['ny']*stride:stride,x:x+EDGE['nx']*stride:stride]
+
+def save_grids(root,name,*arrays):
+    # Each grid remains an independent adaptive stream. One digest covers the
+    # complete response, including the preview when present.
+    parts=[codec.encode(a,MODE) for a in arrays]
+    blob=b''.join(parts)
     digest=hashlib.sha256(blob).hexdigest()
     path=root/name.replace('@',digest[:16])
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_bytes(blob)
     disk=path.read_bytes()
-    if hashlib.sha256(disk).hexdigest()!=digest or not np.array_equal(codec.decode(disk,a.shape,MODE),a):
+    if hashlib.sha256(disk).hexdigest()!=digest:
         raise ValueError(str(path))
-    return digest
+    start=0
+    for a,part in zip(arrays,parts):
+        end=start+len(part)
+        if not np.array_equal(codec.decode(disk[start:end],a.shape,MODE),a):
+            raise ValueError(str(path))
+        start=end
+    return digest,len(parts[0])
+
+def save(root,name,a):
+    return save_grids(root,name,a)[0]
+
+def save_regional(root,reg,arr,edge,fields):
+    if arr.shape[:2]!=(len(reg['fields']),reg['count']):
+        raise ValueError('Regional timing')
+    if edge.shape!=(len(fields),reg['count'],EDGE['ny'],EDGE['nx']):
+        raise ValueError('Regional edge geometry')
+    m=reg['model']
+    digest,offset=save_grids(root,m+'-@.bin',arr,edge)
+    reg.update(file=m+'-'+digest[:16]+'.bin',sha256=digest,
+               edge=dict(EDGE,offset=offset,fields=list(fields)))
 
 def meta(m, now, ref, fields, times, res):
     step=r.STEPS[m]
@@ -91,6 +122,7 @@ def build(m, now, pool, network):
     elif m=='ifs':
         regional_fine=fine_catalog('ifs')
     region=[]
+    edges=[]
     for i,(_,group) in enumerate(itertools.groupby(times,lambda t:t//86400)):
         batch=list(group)
         def read(t):
@@ -124,7 +156,13 @@ def build(m, now, pool, network):
         del frames
         if a.shape!=(len(fields),len(batch),721,1441) or not np.array_equal(a[...,0],a[...,-1]):
             raise ValueError('Global geometry')
-        preview=save(folder,f'overview/{i}-@.bin',a[:,:,::4,::4])
+        overview=a[:,:,::4,::4]
+        preview=save(folder,f'overview/{i}-@.bin',overview)
+        # Copy only the local slots of the cropped view; do not retain a whole
+        # global day or fill out local dates with another model's data.
+        crop=edge_preview(overview)
+        edges.extend(crop[:,j].copy() for j,t in enumerate(batch) if t in local)
+        del crop,overview
         def tile(j):
             y,x=divmod(j,24)
             return save(folder,f'tiles/{i}/{y:02}-{x:02}-@.bin',a[:,:,y*60:y*60+61,x*60:x*60+61])
@@ -141,8 +179,7 @@ def build(m, now, pool, network):
         reg['fine']=regional_fine
     arr=np.stack(region,axis=1)
     if arr.shape!=(len(reg['fields']),len(local),*shape):raise ValueError('Regional geometry')
-    digest=save(SITE/'rolling-data',m+'-@.bin',arr)
-    reg.update(file=m+'-'+digest[:16]+'.bin',sha256=digest)
+    save_regional(SITE/'rolling-data',reg,arr,np.stack(edges,axis=1),fields)
     return reg
 
 def main():
@@ -153,6 +190,7 @@ def main():
     with ThreadPoolExecutor(4) as pool,ThreadPoolExecutor(16) as net:
         models={m:build(m,now,pool,net) for m in r.STEPS}
     (SITE/'rolling-data/index.json').write_text(json.dumps(dict(version=5,built=now,models=models)))
+    (SITE/'rolling-data/version.json').write_text(json.dumps(dict(built=now)))
     size=sum(p.stat().st_size for p in SITE.rglob('*') if p.is_file())
     print(f'::notice::Ukuran situs {size/1e6:.2f} MB, batas {MAX_SITE_BYTES/1e6:.0f} MB')
     if 'GITHUB_STEP_SUMMARY' in os.environ:
