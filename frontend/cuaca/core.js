@@ -189,13 +189,14 @@ const REGIONAL_FINE={west:90,south:-16,east:146.03,north:12.08,nx:432,ny:217,res
 const GFS_PREVIEW={west:W,south:S,east:146.16,north:12.08,nx:109,ny:55,res:.52}
 function shapeOf(key,meta) {
   if(key==='world')return WORLD
+  if(key==='ifs'&&meta?.fine)return {...NATIONAL,nx:113,ny:57,res:.5}
   if(key==='ifs'&&meta?.resolution===.1)return {...NATIONAL,nx:561,ny:281,res:.1}
   if(key==='gfs'&&meta?.fine)return GFS_PREVIEW
   if(key==='gfs'&&meta?.resolution===.13)return REGIONAL_FINE
   return NATIONAL
 }
 const dataShape=d=>d?.shape||shapeOf(d?.key,d?.meta)
-const resolutionText=res=>res===.1?'0,10°':res===.13?'0,13°':res===.25?'0,25°':res===.52?'0,52°':res===1?'1°':'–'
+const resolutionText=res=>res===.1?'0,10°':res===.13?'0,13°':res===.25?'0,25°':res===.5?'0,50°':res===.52?'0,52°':res===1?'1°':'–'
 const sameDomains=m=>m&&WORLD_FIELDS.every(f=>m[f]===GFS_DOMAINS[f])&&Object.keys(m).length===WORLD_FIELDS.length
 const plannedCycle=(t,run)=>Math.min(run,Math.floor((t-1)/21600)*21600)
 const fineMeta=c=>c?.width===432&&c.height===217&&c.resolution===.13&&String(c.bounds)==='90,-16,146.03,12.08'&&c.source==='Open-Meteo GFS'&&c.method===GFS_METHOD&&sameDomains(c.domains)&&Array.isArray(c.cycles)&&c.cycles.length===c.count&&c.cycles.every((v,i)=>v===plannedCycle(c.first+i*10800,c.run))
@@ -332,8 +333,10 @@ function fetchGrid(m, meta, base) {
   return pendingGrids.get(key)
 }
 async function readGrid(m, meta, base) {
-  if (grid?.meta.file === meta.file && (m!=='world' || grid.meta.built===meta.built)) return grid
-  const r = await fetch(base + meta.file, { signal: AbortSignal.timeout(90000), ...(m==='world'?{cache:'no-store'}:{}) })
+  if (grid?.key===m && grid.base===base && grid.meta.file===meta.file && grid.meta.built===meta.built) return grid
+  // Katalog selalu diperiksa ulang. Berkas dengan hash di URL aman digunakan kembali.
+  const immutable=meta.sha256 && meta.file.endsWith('-'+meta.sha256.slice(0,16)+'.bin')
+  const r = await fetch(base + meta.file, { signal: AbortSignal.timeout(90000), cache:immutable?'force-cache':'no-store' })
   if (!r.ok) throw Error('Grid belum tersedia')
   const bytes = await r.arrayBuffer()
   if (crypto.subtle) {
@@ -604,8 +607,8 @@ function checkMulti(m,c,built,global){
     c.cycleEnd!==c.first+c.count*c.step*3600||
     !Array.isArray(c.fields)||String(c.fields.slice(0,8))!==String(expected.slice(0,8))||
     !c.fields.every((f,i)=>WORLD_FIELDS.includes(f)&&c.fields.indexOf(f)===i))return false
-  if(c.fine && (m!=='gfs'||!validFineCatalog(c,global)))return false
-  if(!global)return c.resolution===({gfs:c.fine ? .52 : .13,ifs:.1,aifs:.25})[m]&&hash(c.sha256)&&c.file===m+'-'+c.sha256.slice(0,16)+'.bin'
+  if(c.fine && !validFineCatalog(c,global))return false
+  if(!global)return c.resolution===({gfs:c.fine ? .52 : .13,ifs:c.fine ? .5 : .1,aifs:.25})[m]&&hash(c.sha256)&&c.file===m+'-'+c.sha256.slice(0,16)+'.bin'
   if(!Array.isArray(c.days))return false
   let t=c.first
   for(const d of c.days){

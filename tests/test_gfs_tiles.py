@@ -2,8 +2,10 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import hashlib
+import json
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -50,3 +52,69 @@ class GfsTiles(unittest.TestCase):
         self.assertEqual(decoded.shape, (10, 1, 3, 52))
         self.assertTrue(np.all(visits >= 1))
         self.assertTrue(np.all(visits[64::64, 64::64] == 4))
+
+
+class IfsTiles(unittest.TestCase):
+    def test_regional_preview_and_tile_seams(self):
+        f = build.fine_catalog('ifs')
+        self.assertEqual(f['bounds'], [90, -16, 146, 12])
+        self.assertEqual((f['west'], f['south'], f['res'], f['cells']), (90, -16, .1, 112))
+        y, x = np.indices((281, 561))
+        a = np.stack([(x + y*19 + i*100).astype('<i2') for i in range(10)])
+        a[-1] *= -1  # Signed regional CIN is not part of the global IFS grid.
+        data = np.stack([a, a+1], axis=1)
+        preview = build.ifs_preview(data)
+        self.assertEqual(preview.shape, (10, 2, 57, 113))
+        np.testing.assert_array_equal(preview, data[:, :, ::5, ::5])
+        self.assertFalse(np.shares_memory(preview, data))
+        visits = np.zeros((281, 561), dtype='u1')
+        with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(3) as pool:
+            root = Path(tmp)
+            day = build.save_fine_day(root, 0, [64800, 75600], data, pool, model='ifs')
+            self.assertEqual((day['first'], day['count'], len(day['hashes'])), (64800, 2, 15))
+            for i, digest in enumerate(day['hashes']):
+                row, col = divmod(i, 5)
+                blob = (root/f'fine/0/{row:02}-{col:02}-{digest[:16]}.bin').read_bytes()
+                self.assertEqual(hashlib.sha256(blob).hexdigest(), digest)
+                y, x = row*112, col*112
+                expected = data[:, :, y:y+113, x:x+113]
+                decoded = adaptive.decode(blob, expected.shape, build.MODE)
+                np.testing.assert_array_equal(decoded, expected)
+                visits[y:y+113, x:x+113] += 1
+        self.assertEqual(decoded.shape, (10, 2, 57, 113))
+        self.assertTrue(np.all(visits >= 1))
+        self.assertTrue(np.all(visits[112::112, 112:-1:112] == 4))
+
+    def test_ifs_only_local_dates_in_fine_catalog(self):
+        # Global starts on the previous UTC day. The two local frames straddle
+        # another midnight and use two fine directories, numbered from zero.
+        e = build.e
+        def window(now, step, regional=False):
+            return [162000, 172800] if regional else list(range(75600, 162000, 10800))
+        def source(domain):
+            fields = e.CORE + (e.OPTIONAL if domain == 'ecmwf_ifs' else [])
+            return dict(domain=domain, reference=172800, variables=fields, valid_times=[172800])
+        def frame(meta, ref, t, regional, plan):
+            shape = e.REGION_SHAPE if regional else e.GLOBAL_SHAPE
+            return (np.broadcast_to(np.int16(t//10800), (len(plan), *shape)),)
+        def save(root, name, data):
+            if name.startswith('fine/'):
+                self.assertEqual(data.shape[:2], (10, 1))
+                self.assertEqual(data[9, 0, 0, 0], 15+int(name.split('/')[1]))
+            elif name.startswith('ifs-'):
+                self.assertEqual(data.shape, (10, 2, 57, 113))
+                np.testing.assert_array_equal(data[9, :, 0, 0], [15, 16])
+            return 'a'*64
+        with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(2) as pool, \
+             patch.object(build, 'SITE', Path(tmp)), patch.object(build, 'save', save), \
+             patch.multiple(e, window=window, get_meta=source, frame=frame):
+            path = Path(tmp)/'global-data/ifs/index.json'
+            path.parent.mkdir(parents=True)
+            reg = build.build('ifs', 172800, pool, None)
+            world = json.loads(path.read_text())
+        self.assertNotIn('fine', world)
+        self.assertNotIn('convective_inhibition', world['fields'])
+        self.assertEqual(reg['fields'], e.CORE+e.OPTIONAL)
+        self.assertEqual(reg['resolution'], .5)
+        self.assertEqual([(d['first'], d['count']) for d in reg['fine']['days']],
+                         [(162000, 1), (172800, 1)])

@@ -124,7 +124,7 @@ async function seriesFor(m, p, info, base) {
     if(meta.fine) {
       for(const day of meta.fine.days) {
         const spec=finePointSpec(meta,p,day.first*1000)
-        if(!spec)throw Error('Titik di luar grid GFS')
+        if(!spec)throw Error('Titik di luar grid '+MODELS[m])
         const tile=cachedWeather(spec)||await fetchWeatherTile(spec,new AbortController())
         for(let i=0;i<day.count;i++){
           const t=day.first*1000+i*meta.step*H

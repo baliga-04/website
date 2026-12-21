@@ -9,23 +9,40 @@ SITE=Path('_site')
 MODE='zstd-adaptive'
 MAX_SITE_BYTES=800_000_000
 FINE_CELLS=64
+IFS_FINE_CELLS=112
+IFS_PREVIEW_STRIDE=5
 
-def fine_catalog():
+def fine_catalog(model='gfs'):
+    if model=='ifs':
+        ny,nx=e.REGION_SHAPE
+        return dict(bounds=[90,-16,146,12],west=90,south=-16,nx=nx,ny=ny,
+                    res=.1,cells=IFS_FINE_CELLS,days=[])
+    if model!='gfs':
+        raise ValueError('Unsupported fine model')
     return dict(bounds=g.FINE_BOUNDS,west=round(float(g.FINE_LON[0]),2),
                 south=round(float(g.FINE_LAT[0]),2),nx=len(g.FINE_LON),ny=len(g.FINE_LAT),
                 res=g.REGIONAL_STEP,cells=FINE_CELLS,days=[])
 
-def save_fine_day(folder, index, batch, data, pool):
+def save_fine_day(folder, index, batch, data, pool, *, model='gfs'):
     """One shared node on each seam. The final row and column may be shorter."""
-    if data.shape!=(len(g.F),len(batch),len(g.FINE_LAT),len(g.FINE_LON)):
-        raise ValueError('GFS fine geometry')
+    spec=fine_catalog(model)
+    cells=spec['cells']
+    if data.ndim!=4 or data.shape[1:]!=(len(batch),spec['ny'],spec['nx']):
+        raise ValueError(f'{model} fine geometry')
+    if model=='gfs' and data.shape[0]!=len(g.F):
+        raise ValueError('GFS fine fields')
+    if model=='ifs' and not len(e.CORE)<=data.shape[0]<=len(e.CORE)+len(e.OPTIONAL):
+        raise ValueError('IFS fine fields')
     def tile(origin):
         y,x=origin
-        name=f'fine/{index}/{y//FINE_CELLS:02}-{x//FINE_CELLS:02}-@.bin'
-        return save(folder,name,data[:,:,y:y+FINE_CELLS+1,x:x+FINE_CELLS+1])
-    origins=itertools.product(range(0,data.shape[2]-1,FINE_CELLS),
-                              range(0,data.shape[3]-1,FINE_CELLS))
+        name=f'fine/{index}/{y//cells:02}-{x//cells:02}-@.bin'
+        return save(folder,name,data[:,:,y:y+cells+1,x:x+cells+1])
+    origins=itertools.product(range(0,data.shape[2]-1,cells),range(0,data.shape[3]-1,cells))
     return dict(first=batch[0],count=len(batch),hashes=list(pool.map(tile,origins)))
+
+def ifs_preview(frame):
+    # Keep both endpoints and all fields, including regional-only CIN.
+    return frame[...,::IFS_PREVIEW_STRIDE,::IFS_PREVIEW_STRIDE].copy()
 
 def indonesia_preview(frame):
     # Satu dari empat simpul per sumbu. Salin agar seluruh bidang dapat dilepas.
@@ -71,6 +88,8 @@ def build(m, now, pool, network):
     world.update(version=3,days=[])
     if m=='gfs':
         world['fine']=fine_catalog()
+    elif m=='ifs':
+        regional_fine=fine_catalog('ifs')
     region=[]
     for i,(_,group) in enumerate(itertools.groupby(times,lambda t:t//86400)):
         batch=list(group)
@@ -89,6 +108,16 @@ def build(m, now, pool, network):
             world['fine']['days'].append(save_fine_day(folder,i,batch,fine,pool))
             del fine
             region.extend(indonesia_preview(b) for t,(_,b) in zip(batch,frames) if t in local)
+        elif m=='ifs':
+            # Only local frames have the 0.10° fields. Their UTC day indices can
+            # differ from the global catalog near a local midnight.
+            local_batch=[t for t in batch if t in local]
+            if local_batch:
+                fine=np.stack([b for t,(_,b) in zip(batch,frames) if t in local],axis=1)
+                days=regional_fine['days']
+                days.append(save_fine_day(folder,len(days),local_batch,fine,pool,model='ifs'))
+                region.extend(ifs_preview(b) for t,(_,b) in zip(batch,frames) if t in local)
+                del fine
         else:
             region.extend(b for t,(_,b) in zip(batch,frames) if t in local)
         a=np.stack([v[0] for v in frames],axis=1)
@@ -104,10 +133,12 @@ def build(m, now, pool, network):
         del a
         print(m,e.iso(batch[0]),len(batch),'frames verified',flush=True)
     (folder/'index.json').write_text(json.dumps(world))
-    res,shape={'gfs':(.52,(55,109)),'ifs':(.10,(281,561)),'aifs':(.25,(113,225))}[m]
+    res,shape={'gfs':(.52,(55,109)),'ifs':(.5,(57,113)),'aifs':(.25,(113,225))}[m]
     reg=meta(m,now,ref,regional if m=='ifs' else fields,local,res)
     if m=='gfs':
         reg['fine']=world['fine']
+    elif m=='ifs':
+        reg['fine']=regional_fine
     arr=np.stack(region,axis=1)
     if arr.shape!=(len(reg['fields']),len(local),*shape):raise ValueError('Regional geometry')
     digest=save(SITE/'rolling-data',m+'-@.bin',arr)

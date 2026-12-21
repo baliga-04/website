@@ -16,6 +16,7 @@ def check_ecmwf_edges(page, model, resolution):
     page.wait_for_function("z===1 && h===map.clientHeight && toLon(0)<82 && toLon(w)>153")
     page.wait_for_function("""[82,153].every(x=>interpAt(-4,x)?.resolution===.25
         && weatherTileAt({lon:x,lat:-4},times[step])?.paintSheet)""")
+    page.wait_for_function("res=>interpAt(-1.098,111.427)?.resolution===res",arg=resolution)
     assert page.evaluate("""([key,res])=>{
         const t=times[step], owner=grid.backdrop
         if(model!==key||owner.meta.model!==key||owner.meta.run!==grid.meta.run||
@@ -52,7 +53,9 @@ with sync_playwright() as pw:
     p.set_default_timeout(45000)
     errors=[]
     fine_requests=[]
+    ifs_requests=[]
     p.on('request',lambda req:fine_requests.append(req.url) if '/gfs/fine/' in req.url else None)
+    p.on('request',lambda req:ifs_requests.append(req.url) if '/ifs/fine/' in req.url else None)
     p.on('pageerror',lambda err:errors.append(str(err)))
     p.on('console',lambda msg:print(msg.text[:200],flush=True) if msg.type=='warning' else None)
     p.route('**/*',lambda route:route.continue_() if route.request.url.startswith(base) else route.abort())
@@ -100,6 +103,24 @@ with sync_playwright() as pw:
     print('PASS GFS ID, rain and wind across both margins',flush=True)
     p.set_viewport_size({'width':1280,'height':800})
     p.evaluate('layer=0;refreshRows()')
+    # Record the base-map phase synchronously, even on a fast local server.
+    p.evaluate("""()=>{
+        window.loadingChecks={paints:0,box:false,warning:false}
+        const draw=surface.fillRect,stroke=surface.strokeRect,text=surface.fillText
+        const loading=()=>model==='ifs'&&!lastMap
+        surface.fillRect=function(...args){
+            if(loading())loadingChecks.paints++
+            return draw.apply(this,args)
+        }
+        surface.strokeRect=function(...args){
+            if(model==='ifs'&&this.getLineDash().length)loadingChecks.box=true
+            return stroke.apply(this,args)
+        }
+        surface.fillText=function(...args){
+            if(loading()&&args[0]==='Di luar cakupan model')loadingChecks.warning=true
+            return text.apply(this,args)
+        }
+    }""")
     for m,res in [('gfs',.13),('ifs',.1),('aifs',.25)]:
         print('Testing',m,flush=True)
         if m!='gfs':p.select_option('#model',m)
@@ -107,12 +128,30 @@ with sync_playwright() as pw:
         p.wait_for_function(ready)
         reg=catalog['models'][m]
         packed=(site/'rolling-data'/reg['file']).read_bytes()
-        ny,nx={'gfs':(55,109),'ifs':(281,561),'aifs':(113,225)}[m]
+        ny,nx={'gfs':(55,109),'ifs':(57,113),'aifs':(113,225)}[m]
         raw=adaptive.decode(packed,(len(reg['fields']),reg['count'],ny,nx),'zstd-adaptive')
         digest=p.evaluate("""async ()=>Array.from(new Uint8Array(await crypto.subtle.digest(
           'SHA-256',grid.values))).map(v=>v.toString(16).padStart(2,'0')).join('')""")
         assert digest==hashlib.sha256(raw).hexdigest(),m+' Python/browser mismatch'
         del raw,packed
+        if m=='ifs':
+            assert p.evaluate('loadingChecks.paints>0&&!loadingChecks.box&&!loadingChecks.warning'),p.evaluate('loadingChecks')
+            assert reg['resolution']==.5 and reg['fine']['res']==.1
+            assert len(ifs_requests)<len(reg['fine']['days'])*15, 'IFS loaded every day for every tile'
+            p.wait_for_function('rows.every(row=>row?.resolution===.1)')
+            name,count,ny,nx,digest=p.evaluate("""async ()=>{
+                const spec=finePointSpec(grid.meta,selected,times[step]), d=cachedWeather(spec)
+                const bytes=await crypto.subtle.digest('SHA-256',d.values)
+                return [spec.url,d.meta.count,d.shape.ny,d.shape.nx,
+                    Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('')]
+            }""")
+            decoded=adaptive.decode((site/name).read_bytes(),(len(reg['fields']),count,ny,nx),'zstd-adaptive')
+            assert hashlib.sha256(decoded).hexdigest()==digest, 'IFS 0.10 Python/browser mismatch'
+            assert p.evaluate("""(()=>{
+                const spec=finePointSpec(grid.meta,{lon:146,lat:12},times[step])
+                return spec.x===4&&spec.y===2&&spec.shape.ny===57&&spec.shape.nx===113
+            })()""")
+            print('PASS IFS preview, partial downloads, 0.10 decoder and forecast',flush=True)
         if m in ('ifs','aifs'):
             check_ecmwf_edges(p,m,res)
         p.click('#world-view')

@@ -43,6 +43,7 @@ Pemutaran memakai transisi visual di antara pengamatan berurutan. Perpindahan ke
 Pilih **GFS** dan perbesar peta atau cari koordinat, misalnya `-31.95, 115.86` di Australia. Periksa resolusi pada ringkasan lokasi. Di dalam 60°–158° BT dan 45° LS–30° LU, detail 0,13° dimuat saat zoom global mencapai 8× atau ketika mode Indonesia aktif. Peta global memakai pratinjau 1° dan tile 0,25° di luar area rinci. Tombol **ID** menampilkan seluruh Indonesia. Model IFS dan AIFS mempertahankan cakupan masing-masing.
 
 - Pada mode **ID**, IFS memakai grid 0,10° di Indonesia dan AIFS 0,25°. Di luar grid nasional (90°–146° BT dan 16° LS–12° LU), peta memuat pratinjau 1° dan tile 0,25° yang terlihat dari model, siklus, dan waktu yang sama. Arahkan kursor untuk melihat resolusi setempat. Klik titik di luar grid untuk membuka prakiraan global. Parameter yang hanya tersedia di Indonesia, seperti CIN pada IFS, tetap dibatasi ke grid nasional.
+- Saat membuka IFS, peta menampilkan pratinjau 0,50° sementara tile 0,10° dimuat. Titik pilihan mendapat prioritas, diikuti area yang terlihat pada hari aktif dan deret waktu titik tersebut. Peta memeriksa katalog terbaru setiap kali dimuat ulang. Peramban dapat menggunakan kembali berkas yang hash-nya sama.
 - [Open-Meteo Open Data](https://github.com/open-meteo/open-data) menyediakan NCEP GFS (CC BY 4.0, diolah). Suhu, kelembapan, komponen angin, hujan, awan dan radiasi memakai GFS013. Tekanan muka laut, CAPE dan CIN tetap bersumber dari GFS025. Hujan menjumlahkan tiga interval satu jam. Radiasi memakai rata-ratanya.
 - Backend mengambil simpul terdekat pada grid sumber. Grid 756 × 579 berjarak 0,13° mempertahankan semua simpul Indonesia sebelumnya. Satu baris atau kolom tambahan di tepi tile mendukung interpolasi bilinear. Perbandingan otomatis menguji 690 simpul yang berimpit dengan grid global.
 - Setiap hari UTC dibagi menjadi 120 tile dengan maksimal 64 × 64 sel per tile. Browser meminta tile untuk area yang terlihat dan hari yang dipilih. Titik terpilih juga memuat tile yang diperlukan untuk prakiraan tujuh hari. Peta memakai pratinjau Indonesia 0,52° atau data global yang tersedia sambil menunggu. Indikator resolusi mengikuti data yang termuat.
@@ -95,6 +96,6 @@ Sesudah publikasi, periksa halaman lokasi Simawang, pindah ke Jayapura dan cek p
 - https://open-meteo.com/ dan https://github.com/open-meteo/open-data untuk data NOAA/NCEP GFS, ECMWF IFS, ECMWF AIFS dan Copernicus ERA5 yang diolah untuk visualisasi. Gunakan API publik sesuai syarat penggunaan dan kuota layanan.
 - https://data.bmkg.go.id/prakiraan-cuaca/ untuk prakiraan desa.
 - https://github.com/tilezen/joerd/blob/master/docs/attribution.md untuk relief Mapzen melalui AWS.
-- Lisensi data wilayah ada di frontend/data/LISENSI-WILAYAH.txt dan lisensi Plus Jakarta Sans di frontend/cuaca/OFL.txt.
+- Lisensi data wilayah ada di frontend/data/LISENSI-WILAYAH.txt dan lisensi IBM Plex Sans di frontend/cuaca/OFL-IBM-Plex.txt.
 
 - https://www.bmkg.go.id/tanda-waktu untuk pembagian zona dan https://open-meteo.com/en/docs untuk definisi variabel per jam.

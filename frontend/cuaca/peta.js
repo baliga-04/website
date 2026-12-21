@@ -314,10 +314,6 @@ function drawContext(c) {
     c.font = ocean ? 'italic 12px "IBM Plex Sans", sans-serif' : '600 10px "IBM Plex Sans", sans-serif'
     label(xpos(lon), ypos(lat), name, ocean ? '#a0becc' : '#bfd2d8')
   }
-  c.strokeStyle = '#c9e6efaf'
-  c.lineWidth = 2.5
-  c.setLineDash([5, 5])
-  c.strokeRect(l, t, r-l, b-t)
   c.restore()
 }
 function drawMercatorGrid(c,image,g) {
@@ -329,7 +325,7 @@ function drawMercatorGrid(c,image,g) {
 function drawFineTiles(c) {
   const specs=visibleFine()
   if(!specs.length)return
-  const [west,south,east,north]=grid.meta.fine.bounds
+  const [west,south,east,north]=specs[0].meta.fine.bounds
   c.save()
   c.beginPath()
   c.rect(xpos(west),ypos(north),k*(east-west),ypos(south)-ypos(north))
@@ -349,12 +345,15 @@ function terrain() {
   if (!k) return
   if (window.satellite?.active) return window.satellite.draw(surface)
   const c = surface
+  // Sebelum grid siap, gambar satu peta dasar tanpa batas cakupan semu.
+  // Tunda tile relief agar tidak berebut jaringan dengan prakiraan awal.
+  const baseOnly=multi&&!worldMode()&&!lastMap
   const margins=lastMap&&regionalCoverage()&&!insideIndonesiaGrid()&&edgeLayerAvailable()
   const backdrop=margins&&regionalBackdrop(times[step])
-  const [west,south,east,north] = margins?[-180,-MERC_LIMIT,180,MERC_LIMIT]:mapBounds()
+  const [west,south,east,north] = baseOnly||margins?[-180,-MERC_LIMIT,180,MERC_LIMIT]:mapBounds()
   c.fillStyle = '#193748'
   c.fillRect(0, 0, w, h)
-  if (!worldMode()&&!backdrop) drawContext(c)
+  if (!worldMode()&&!baseOnly&&!backdrop) drawContext(c)
   c.save()
   c.beginPath()
   if(worldMode()||regionalCoverage()) c.rect(xpos(west),ypos(north),k*(east-west),ypos(south)-ypos(north))
@@ -386,7 +385,7 @@ function terrain() {
     drawMercatorGrid(c,sheet,dataShape(grid))
     c.restore()
   }
-  if(lastMap && grid.meta.fine)drawFineTiles(c)
+  if(lastMap && fineEnabled())drawFineTiles(c)
   c.restore()
   c.save()
   c.beginPath()
@@ -397,7 +396,7 @@ function terrain() {
     px = k * side
   const x0 = Math.floor((180 + lon - w / 2 / k) / side),
     y0 = Math.floor((180 - merc(lat) - h / 2 / k) / side)
-  if(!worldMode()) for (let x = x0; x <= x0 + Math.ceil(w / px); x++)
+  if(!worldMode()&&!baseOnly) for (let x = x0; x <= x0 + Math.ceil(w / px); x++)
     for (let y = y0; y <= y0 + Math.ceil(h / px); y++) {
       const a = xpos(x * side - 180),
         b = h / 2 + (merc(lat) - 180 + y * side) * k
@@ -770,6 +769,7 @@ function flow(now) {
   air.save()
   air.beginPath()
   const extended=regionalCoverage()&&edgeLayerAvailable()
+  const useDetail=global||extended||fineEnabled()
   const [west,south,eastBound,north]=global||extended?[-180,-90,180,90]:[W,S,E,T]
   air.rect(xpos(west),ypos(north),k*(eastBound-west),ypos(south)-ypos(north))
   air.clip()
@@ -777,7 +777,7 @@ function flow(now) {
   for (const p of dots) {
     if (--p.age < 0 || p.x < 0 || p.x >= w || p.y < 0 || p.y >= h) resetDot(p)
     const dx = toLon(p.x), dy = inv(centerY - (p.y - h/2)/k)
-    const fine = global || extended ? worldFineVector({lon:dx,lat:dy},times[step]) : null
+    const fine = useDetail ? worldFineVector({lon:dx,lat:dy},times[step]) : null
     const x = (dx-g.west)/g.res, y = (dy-g.south)/g.res
     if (!fine && (x < 0 || y < 0 || x >= nx - 1 || y >= ny - 1)) continue
     const a = x % 1,
