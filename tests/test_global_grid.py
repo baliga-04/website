@@ -25,6 +25,9 @@ class GlobalTests(unittest.TestCase):
         self.assertEqual(om.cycle_for(CYCLE-10800,CYCLE),CYCLE-21600)
         self.assertEqual(om.REGIONAL_GRID['width'],432)
         self.assertEqual(om.REGIONAL_GRID['height'],217)
+        self.assertEqual(om.REGIONAL_GRID['bounds'],[90,-16,146.03,12.08])
+        np.testing.assert_allclose(om.REGIONAL_GRID['bounds'],
+                                   [om.RLON[0],om.RLAT[0],om.RLON[-1],om.RLAT[-1]])
         for domain in (om.D13,om.D25):
             gy,gx,ry,rx=om.IDX[domain]
             np.testing.assert_array_equal(gy[np.arange(9)*13+296],ry[np.arange(9)*25])

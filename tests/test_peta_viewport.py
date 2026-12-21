@@ -33,14 +33,41 @@ class TestPetaViewport(unittest.TestCase):
         cls.browser.close()
         cls.pw.stop()
 
-    def page(self, dpr=1):
+    def page(self, dpr=1, init_script=None):
         page = self.browser.new_page(reduced_motion='reduce', device_scale_factor=dpr)
         self.addCleanup(page.close)
         page.route('**/*', local_only)
+        if init_script:
+            page.add_init_script(init_script)
         page.set_default_timeout(8000)
         page.goto(BASE)
         page.wait_for_function('islands.length && boundaries.length && k > 0')
         return page
+
+    def test_opening_bounds(self):
+        page = self.page(init_script='globalThis.multiWeather = true')
+        for width, height in SCREENS:
+            with self.subTest(size=(width, height)):
+                page.set_viewport_size({'width': width, 'height': height})
+                page.wait_for_function('w === map.clientWidth && h === map.clientHeight && w > 0 && h > 0')
+                self.assertTrue(page.evaluate('''worldMode() && toLon(0)<=60 && toLon(w)>=158 &&
+                    toLat(h)<=-45 && toLat(0)>=30'''))
+        page.click('#plus')
+        self.assertTrue(page.evaluate('regionalPoint(lat,lon) && !openingView'))
+        page.click('#world-view')
+        self.assertTrue(page.evaluate('worldMode() && z===1 && lon===0 && lat===0'))
+        page.click('#national')
+        self.assertTrue(page.evaluate("model==='gfs' && z===1"))
+        page.reload()
+        page.wait_for_function('k > 0')
+        self.assertTrue(page.evaluate("model==='gfs' && z===1"))
+
+    def test_migrate_unmoved_view(self):
+        page = self.page(init_script="""globalThis.multiWeather=true
+            localStorage.setItem('itera.peta.v1', JSON.stringify({
+                version:1, model:'ifs', zoom:1, center:[118,-2], layer:'cloud'
+            }))""")
+        self.assertTrue(page.evaluate("worldMode() && worldModel==='ifs' && layer===4 && !!openingView"))
 
     def test_national_fit(self):
         page = self.page(1.25)

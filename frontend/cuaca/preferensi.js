@@ -30,7 +30,7 @@ window.mapPrefs = (() => {
     const state = {
       version:1, location:locationCopy(selected), recent, pinned, model, worldModel,
       regional:worldMode() ? locationCopy(regionalSelection) : null,
-      regionalPinned, layer:layers[layer][3], center:[lon,lat], zoom:z, layerMode, anim,
+      regionalPinned, layer:layers[layer][3], center:[lon,lat], zoom:z, opening:!!openingView, layerMode, anim,
       panel:dock.dataset.mode || (dock.classList.contains('mini')?'mini':'compact'),
       rate:dock.dataset.speed || '1', speedUnit, tropical:window.cycloneLayer?.enabled ?? tropical,
       timeMode:'now', chart:window.explore?.chart === true
@@ -90,6 +90,8 @@ window.mapPrefs = (() => {
     if (data.chart === true) window.explore?.setView(true)
     restored = true
     layoutLayers()
+    // Gunakan tampilan baru juga pada sesi lama yang masih di posisi awal.
+    return !p && (data.opening ?? (next !== 'world' && data.zoom === 1))
   }
   function remember(p) {
     const place = locationCopy(p)

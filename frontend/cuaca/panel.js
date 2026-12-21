@@ -769,7 +769,16 @@ function openObservation() {
 }
 function init() {
   setupForecast()
-  window.mapPrefs?.restore()
+  const resumeOpening = window.mapPrefs?.restore()
+  if (multi && !location.hash && (!window.mapPrefs?.restored || resumeOpening)) {
+    if (!worldMode()) {
+      worldModel = model
+      MODELS.world = MODELS[worldModel]
+      regionalSelection = selected
+      model = 'world'
+    }
+    openingView = {lon,lat,z}
+  }
   updateClock()
   $('now').title = 'Ikuti waktu model terdekat dengan jam perangkat'
   period()

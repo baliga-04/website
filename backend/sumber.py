@@ -16,7 +16,8 @@ ALT_DOMAINS = {
         'pressure_msl': 'ncep_gfs025',
     }
 }
-WEST, SOUTH, EAST, NORTH = 60, -45, 158, 30
+# Batas data Indonesia. Cakupan tampilan awal diatur di frontend/cuaca/peta.js.
+WEST, SOUTH, EAST, NORTH = 90, -16, 146, 12
 NX, NY = 1+4*(EAST-WEST), 1+4*(NORTH-SOUTH)
 
 

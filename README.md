@@ -6,6 +6,12 @@ Cari wilayah atau ketik lintang dan bujur, misalnya `-5.3971, 105.2668`. Pilih *
 
 Preferensi disimpan di peramban ini, termasuk titik terakhir, koordinat, lima pilihan terakhir, tampilan peta dan pengaturan panel. GPS yang dipulihkan diberi nama **Lokasi terakhir**. Gunakan **Preferensi peta** untuk memperbarui GPS, menghapus riwayat atau mereset seluruh pilihan peta di perangkat bersama. Respons prakiraan tidak disimpan sebagai preferensi.
 
+## Mengatur tampilan awal
+
+Pada kunjungan pertama, peta multimodel menampilkan data global dengan cakupan minimal 60° BT–158° BT dan 45° LS–30° LU. Layar yang lebih lebar atau tinggi dapat menampilkan area tambahan agar proporsi peta tetap sama. Perbesar Indonesia untuk memuat grid rinci atau pilih **ID** untuk langsung melihat seluruh Indonesia. Tombol globe menampilkan seluruh dunia.
+
+Untuk mengubah cakupan awal, edit `openingBounds` di [frontend/cuaca/peta.js](frontend/cuaca/peta.js) dan sesuaikan ekspektasi di `tests/test_peta_viewport.py` serta `tests/check_multi.py`. Bujur timur dan lintang utara bernilai positif. Batas di `backend/sumber.py` menentukan koordinat data regional. Gunakan jendela privat untuk memeriksa tampilan awal tanpa mengubah preferensi tersimpan.
+
 ## Satelit Himawari dan animasi waktu
 
 Pilih ikon **Satelit Himawari** di bawah tombol Lapisan atau buka [pratinjau satelit lokal](http://127.0.0.1:8125/website/#satelit) saat server pratinjau berjalan. Tampilan satelit memakai cakupan Indonesia. Tombol **Prakiraan** mengembalikan panel model. Menekan ikon lapisan model atau globe juga menutup satelit.

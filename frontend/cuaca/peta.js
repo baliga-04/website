@@ -398,6 +398,16 @@ function readMapControls() {
 }
 // Ekstrem idn_provinces.geojson dengan ruang untuk pulau terluar.
 const indonesia = {west:94.7,east:141.4,north:regionalMerc(6.25),south:regionalMerc(-11.35)}
+// Batas kamera pembuka dalam derajat. Grid rinci tetap mengikuti wilayah Indonesia.
+const openingBounds = {west:60,east:158,south:-45,north:30}
+let openingView = null
+function fitOpeningView(view) {
+  const {west,east,south,north} = openingBounds
+  const scale = Math.min((view.right-view.left)/(east-west),(h-16)/(north-south))
+  z = clamp(scale/mapBaseScale(view),1,45)
+  lon = (west+east)/2 + (w-view.left-view.right)/(2*scale)
+  lat = (south+north)/2
+}
 function mapBaseScale(view = readMapControls()) {
   if (worldMode()) return Math.min(w/360,h/180)
   const {left,right,top,bottom} = view
@@ -434,6 +444,11 @@ function paint(protectPin = false) {
   if (!w || !h) return
   const view = readMapControls()
   const [west,south,east,north] = mapBounds()
+  // Sesuaikan saat layar berputar, sampai pengguna memindahkan kamera.
+  if (openingView) {
+    if (worldMode() && lon===openingView.lon && lat===openingView.lat && z===openingView.z) fitOpeningView(view)
+    else openingView = null
+  }
   k = mapBaseScale(view) * z
   if (z === 1 && !worldMode() && !cycloneView) {
     lon = (indonesia.west + indonesia.east)/2 + (w - view.left - view.right)/(2*k)
@@ -443,6 +458,7 @@ function paint(protectPin = false) {
     const half = Math.min((merc(north)-merc(south))/2, h/(2*k))
     lon = clamp(lon, west + halfWidth, east - halfWidth)
     lat = inv(clamp(merc(lat), merc(south) + half, merc(north) - half))
+    if (openingView) openingView = {lon,lat,z}
     // Jika panel mengubah tinggi peta hingga menutup pin, geser tampilan
     // sesedikit mungkin. Panning pengguna tidak pernah mengikuti pin.
     if (protectPin === true && pinned && z>1 && !worldMode() && !cycloneView) {
@@ -485,7 +501,7 @@ function drawMap() {
       sy +
       'px"></div>' + markerTag(sx,sy,value,avoid)
   }
-  for (const [i, p] of (worldMode()&&z<4?[]:cities.entries())) {
+  for (const [i, p] of (worldMode() && z<2 ? [] : cities.entries())) {
     const u = xpos(p.lon),
       v = ypos(p.lat) + 19,
       d = Math.max(31, p.name.length * 4.4) + 6
@@ -612,7 +628,16 @@ function moveCamera(change, duration) {
   tick()
 }
 function zoomButton(factor) {
-  moveCamera(() => zoom(factor), 210)
+  moveCamera(() => {
+    if (openingView && factor>1 && !pinned) {
+      // Pada layar lebar tepi 180° menggeser pusat awal ke barat.
+      // Tombol + tetap menuju Indonesia. Roda mouse mengikuti kursor.
+      lon = (W+E)/2
+      lat = (S+T)/2
+      factor = Math.max(factor,w/(2*(WORLD.east-lon)*k))
+    }
+    zoom(factor)
+  }, 210)
 }
 function zoom(f, x = w / 2, y = h / 2) {
   if(f<1&&z<=1&&!worldMode()){

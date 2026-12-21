@@ -35,6 +35,12 @@ with sync_playwright() as pw:
        Uint8Array.from(atob(data),v=>v.charCodeAt(0)).buffer,[8,3,13,17])))""",
        base64.b64encode(b''.join(blocks)).decode())
     assert actual==a.flatten().tolist()*8
+    p.wait_for_function("worldMode() && grid?.meta.model==='gfs' && lastMap")
+    assert p.evaluate('toLon(0)<=60 && toLon(w)>=158 && toLat(h)<=-45 && toLat(0)>=30')
+    for _ in range(7):
+        p.click('#plus')
+    p.wait_for_function("grid?.key==='gfs' && lastMap")
+    p.click('#national')
     for m,res in [('gfs',.13),('ifs',.1),('aifs',.25)]:
         print('Testing',m,flush=True)
         if m!='gfs':p.select_option('#model',m)

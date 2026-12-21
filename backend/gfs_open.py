@@ -7,7 +7,7 @@ import numpy as np
 import scipy.special
 import fsspec
 from omfiles import OmFileReader
-from .sumber import Ranges, session
+from .sumber import Ranges, session, WEST, SOUTH, EAST, NORTH
 from .rolling import FIELD_SPECS, model_fields
 H=3600; D=86400; S=3*H; F=model_fields('gfs')
 D13='ncep_gfs013';D25='ncep_gfs025'
@@ -21,8 +21,9 @@ assert abs(LAT13[0]+89.912125)<.003
 LON13=-180+np.arange(3072)*360/3072
 LAT25=-90+np.arange(721)*.25;LON25=-180+np.arange(1440)*.25
 GLAT=LAT25;GLON=np.r_[LON25,180]
-RLAT=-45+np.arange(math.ceil(28/.13)+1)*.13
-RLON=60+np.arange(math.ceil(56/.13)+1)*.13
+REGIONAL_STEP=.13
+RLAT=SOUTH+np.arange(math.ceil((NORTH-SOUTH)/REGIONAL_STEP)+1)*REGIONAL_STEP
+RLON=WEST+np.arange(math.ceil((EAST-WEST)/REGIONAL_STEP)+1)*REGIONAL_STEP
 def nearest(centers,target):
  i=np.searchsorted(centers,target).clip(1,len(centers)-1);return np.where(np.abs(centers[i]-target)<np.abs(centers[i-1]-target),i,i-1)
 def lonidx(lons,target):
@@ -126,8 +127,8 @@ def frame(valid,ref,executor,global_requested=True):
  return np.stack(qg) if qg else None,np.stack(qr),stats["transfer_bytes"]
 
 DOMAINS_BY_FIELD = {f: D13 if f in PRIMARY else D25 for f in F}
-REGIONAL_GRID = dict(width=len(RLON),height=len(RLAT),resolution=.13,
-                     bounds=[60,-45,158,30])
+REGIONAL_GRID = dict(width=len(RLON),height=len(RLAT),resolution=REGIONAL_STEP,
+                     bounds=[WEST,SOUTH,round(float(RLON[-1]),2),round(float(RLAT[-1]),2)])
 SOURCE = 'Open-Meteo GFS'
 METHOD = 'om-spatial-gaussian-nearest-3h-v1'
 
