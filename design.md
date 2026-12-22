@@ -1,4 +1,4 @@
-# Peta Cuaca Indonesia ITERA
+# atmus | ITERA
 
 Pembaca peta Indonesia memerlukan tiga jawaban dalam satu pandangan. Di mana titiknya, kapan prakiraan berlaku, dan berapa nilainya. Peta menempati bidang utama. Pengguna dapat berpindah antara pembacaan angka dan pola sehari pada bidang prakiraan yang sama.
 

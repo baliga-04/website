@@ -44,6 +44,24 @@ class TestPetaViewport(unittest.TestCase):
         page.wait_for_function('islands.length && boundaries.length && k > 0')
         return page
 
+    def test_site_name(self):
+        page = self.page()
+        self.assertEqual(page.title(), 'atmus · ITERA')
+        for width in (320, 390, 651, 768, 900, 1280, 1920):
+            with self.subTest(width=width):
+                page.set_viewport_size({'width': width, 'height': 800})
+                self.assertTrue(page.locator('header .brand div').evaluate('''el => {
+                    const range = document.createRange()
+                    range.selectNodeContents(el.firstChild)
+                    const name = range.getBoundingClientRect()
+                    const search = document.querySelector('.lookup').getBoundingClientRect()
+                    return range.toString() === 'atmus' && name.width > 0 && name.height > 0 &&
+                        name.left >= 0 && name.right <= innerWidth &&
+                        (name.right <= search.left || name.bottom <= search.top)
+                }'''))
+        page.click('#help')
+        self.assertEqual(page.locator('#dialog-body h2').first.inner_text(), 'atmus')
+
     def test_opening_bounds(self):
         page = self.page(init_script='globalThis.multiWeather = true')
         for width, height in SCREENS:

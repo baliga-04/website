@@ -1,4 +1,4 @@
-# Peta Cuaca Indonesia | ITERA
+# atmus | ITERA
 
 Peta tujuh hari memakai antarmuka di `frontend/cuaca` dan paket data dari `backend/multimodel.py`. Baca [panduan pratinjau](docs/pratinjau.md), [audit hujan](docs/audit-hujan.md) dan [catatan desain](design.md) untuk versi terbaru. Bagian yang membahas grid generasi sebelumnya tetap tersedia sebagai catatan teknis.
 

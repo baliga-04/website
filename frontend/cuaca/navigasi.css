@@ -116,7 +116,7 @@ main #notice:not([hidden]) {
   header .identcloud {padding:0 9px}
 }
 @media(min-width:651px) and (max-width:899px) {
-  header .brand div {display:block;font-size:0}
+  header .brand div {display:block}
   header .brand small {font-size:10px;display:block;color:#fff}
   header .brand {gap:5px}
   header .lookup {position:relative}
@@ -209,8 +209,6 @@ main {container-type:size}
   main #scale .strip {margin:5px 0 3px;height:5px}
 }
 @media(max-width:340px) {
-  header .brand div {font-size:0}
-  header .brand small {display:block;font-size:10px}
   header .identcloud {font-size:11px;gap:4px}
   header .lookup {min-width:0;padding-inline:5px}
   header .lookup>i {display:none}
