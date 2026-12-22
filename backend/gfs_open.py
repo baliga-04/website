@@ -88,6 +88,10 @@ def read_file(domain,cycle,valid,fields,global_requested=True,expanded=False):
  return out,dict(domain=domain,cycle=iso(cycle),valid=iso(valid),url=u,source_object_bytes=fs.length,transfer_bytes=bytes_,get_requests=gets,head_requests=heads,wall_seconds=time.monotonic()-t,fields=details)
 def quant(f,v):
  spec=FIELD_SPECS[f];lo,hi=spec['lo'],spec['hi']
+ # Compare endpoints at source precision. A float32 sample at -0.2 mm
+ # widens to -0.20000000298, but the next lower sample must still fail.
+ if v.dtype.kind=='f':
+  lo,hi=v.dtype.type(lo).item(),v.dtype.type(hi).item()
  lo_v=float(v.min());hi_v=float(v.max())
  if not np.isfinite(v).all() or lo_v<lo or hi_v>hi:
   raise ValueError(f'{f} range {lo_v}..{hi_v}, beyond {lo}..{hi}')

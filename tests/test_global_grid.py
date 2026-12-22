@@ -39,6 +39,18 @@ class GlobalTests(unittest.TestCase):
         self.assertEqual(om.aggregate('shortwave_radiation',[np.array([[-8.]]),np.array([[60.]]),np.array([[60.]])])[0,0],-6)
         with self.assertRaises(ValueError):om.aggregate('precipitation',[np.array([[-1.]])]*3)
         with self.assertRaises(ValueError):om.aggregate('shortwave_radiation',[np.array([[1601.]])]*3)
+    def test_precipitation_qc_respects_source_precision(self):
+        # IFS returns -0.2 as float32, slightly below -0.2 when widened.
+        for dtype in (np.float32, np.float64):
+            with self.subTest(dtype=dtype):
+                values=np.array([-.2, 170.4, 1500],dtype=dtype)
+                encoded,stats=om.quant('precipitation',values)
+                np.testing.assert_array_equal(encoded,[0,1704,15000])
+                self.assertEqual(stats['min'],float(values[0]))
+                for invalid in (np.nextafter(values[0],dtype(-np.inf)),
+                                np.nextafter(values[-1],dtype(np.inf)),np.nan,np.inf):
+                    with self.assertRaises(ValueError):
+                        om.quant('precipitation',np.array([invalid],dtype=dtype))
     def test_encoding(self):
         self.assertEqual(om.quant('relative_humidity_2m',np.full((2,2),100.4))[0].max(),1000)
         self.assertEqual(om.quant('cape',np.full((2,2),1500))[0].max(),1500)
