@@ -13,6 +13,27 @@ from backend import adaptive, gfs_open as g, multimodel as build
 
 
 class GfsTiles(unittest.TestCase):
+    def test_async_publication_uses_one_complete_archive(self):
+        ref=21000*86400
+        def source(t):
+            return dict(reference_time=g.iso(t),completed=True,variables=g.F,
+                        valid_times=[g.iso(t+i*g.H) for i in (1,2,3)])
+        archives={d:source(ref) for d in (g.D13,g.D25)}
+        def read(domain,cycle=None):
+            if cycle is None:return source(ref+(6*g.H if domain==g.D13 else 0))
+            self.assertEqual(cycle,ref)
+            return archives[domain]
+        with patch.object(g,'cycle_meta',read),patch.object(g.time,'sleep'):
+            args=(ref+11*g.H,[ref+3*g.H])
+            self.assertEqual(g.choose_cycle(*args),ref)
+            archives[g.D13]['valid_times'].pop(0)
+            with self.assertRaisesRegex(ValueError,'Cakupan'):g.choose_cycle(*args)
+            archives[g.D13]=source(ref+6*g.H)
+            with self.assertRaisesRegex(ValueError,'Arsip'):g.choose_cycle(*args)
+            archives[g.D13]=source(ref)
+            archives[g.D25]['completed']=False
+            with self.assertRaises(RuntimeError):g.choose_cycle(*args)
+
     def test_sampling(self):
         self.assertEqual(g.FINE_BOUNDS, (60, -45, 158, 30))
         self.assertEqual((len(g.FINE_LAT), len(g.FINE_LON)), (579, 756))

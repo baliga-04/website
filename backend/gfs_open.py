@@ -158,18 +158,35 @@ METHOD = 'om-spatial-gaussian-nearest-3h-v1'
 def cycle_for(valid, ref):
     return min(ref, (int(valid)-1)//(6*H)*(6*H))
 
+def cycle_meta(domain, ref=None):
+    path='latest.json' if ref is None else datetime.fromtimestamp(ref,timezone.utc).strftime('%Y/%m/%d/%H00Z/meta.json')
+    with session() as s:
+        r=s.get(ROOT+f'data_spatial/{domain}/{path}',timeout=35)
+        r.raise_for_status()
+        return r.json()
+
+def cycle_reference(info):
+    stamp=datetime.fromisoformat(info['reference_time'].replace('Z','+00:00'))
+    if stamp.tzinfo is None or stamp.timestamp()%(6*H):
+        raise ValueError('Siklus GFS tidak sejajar')
+    return int(stamp.timestamp())
+
 def choose_cycle(now, times):
-    # Gunakan hanya latest yang lengkap di kedua domain. Jika publikasi asinkron,
-    # tunggu singkat; jangan mencampur siklus atau menulis paket setengah lengkap.
+    # Bila salah satu domain lebih dulu diperbarui, periksa arsip siklus
+    # terakhir yang sama. Semua URL frame tetap menyebut siklus secara eksplisit.
     for attempt in range(3):
-        meta = {}
-        for domain in (D13,D25):
-            with session() as s:
-                r=s.get(ROOT+f'data_spatial/{domain}/latest.json',timeout=35)
-                r.raise_for_status(); meta[domain]=r.json()
-        refs=[int(datetime.fromisoformat(meta[d]['reference_time'].replace('Z','+00:00')).timestamp()) for d in (D13,D25)]
-        ref=refs[0]
-        if refs[0]==refs[1] and ref%21600==0 and 0<=now-ref<30*H:
+        meta={domain:cycle_meta(domain) for domain in (D13,D25)}
+        refs={d:cycle_reference(info) for d,info in meta.items()}
+        ref=min(refs.values())
+        if not 0<=now-ref<30*H or max(refs.values())>now:
+            raise ValueError('Siklus GFS di luar rentang')
+        if refs[D13]!=refs[D25]:
+            for d in (D13,D25):
+                meta[d]=cycle_meta(d,ref)
+                if cycle_reference(meta[d])!=ref:
+                    raise ValueError('Arsip GFS berbeda siklus')
+            print('Kedua domain GFS menggunakan arsip bersama',iso(ref),flush=True)
+        if all(info.get('completed') is True for info in meta.values()):
             if not set(PRIMARY)<=set(meta[D13]['variables']) or not set(ALT)<=set(meta[D25]['variables']):
                 raise ValueError('Parameter GFS tidak lengkap')
             # Tiga sampel per interval hujan/radiasi, termasuk dua jam sebelumnya.
